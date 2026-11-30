@@ -5,6 +5,7 @@
 #   3. runs snakemake from the worktree, detached (setsid nohup), --cores <cores> (default: site max_workers)
 #   4. writes <build>/launch.log (command, commit, start time) ; snakemake output goes to <build>/snakemake.log
 # Post-run steps (validation, compare with v7 for Jurkat) are rules of the DAG: nothing needs polling.
+# A build that stopped (node reset, killed job) is resumed with scripts/resume_build.sh <build>.
 # Env: WHOLECELL_SITE (site file), SMK_EXTRA (extra snakemake arguments, e.g. "--until pack_index").
 set -euo pipefail
 CELL=${1:?usage: build_isolated.sh <cell> [tag] [cores]}

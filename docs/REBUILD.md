@@ -104,6 +104,17 @@ builds (a download that differs is kept as `<file>.download` and reported, not i
 `--with-optional` also fetches the 9.7 GB YeastRGB raw image archive (see below). Hosts that refuse requests without a
 browser User-Agent get one.
 
+`--source` downloads into a hidden temp folder in the target root (`<root>/.fetch_src_*`, on the same file system,
+removed at the end; hidden names are ignored by the folder listing checks) and ends with a summary line. It exits with
+code 1, listing them again, when a required file is still not in place (a failed download, or a download whose md5
+differs, kept as `<file>.download`). The 6 browser-only files are listed but do not count as failures, nor do the
+optional files of `--with-optional`. Without `--source` (e.g. `--excluded-only` to recheck) the script only reports and
+exits 0. Older copies of the script (before the fix of 2026-11-30 on branch `fix/rebuild-report`, e.g. at `37dcd16`)
+downloaded into `$TMPDIR` and lost every download when `$TMPDIR` and the data root were on different file systems
+(`download failed: [Errno 18] Invalid cross-device link` in the "not in place" list, exit code 0). With such a copy,
+point `TMPDIR` at a folder on the data root's file system:
+`mkdir -p <data_root>/tmp && TMPDIR=<data_root>/tmp python scripts/fetch_inputs.py --cell <cell> --source`.
+
 The script checks every file against its md5 and unpacks the tar shards of large folders (the PDB assembly set, the
 v7 structure library, the AFDB dimer models). It ends with the list of inputs to fetch by hand (third-party tables
 whose terms do not allow redistribution), each with its source. Unpacked shards are recorded in
@@ -125,6 +136,21 @@ conda env create -f envs/wholecell_smk.yaml -p <envs>/wholecell_smk
 uv venv --python 3.11.16 <envs>/yeast_x5 && uv pip install --python <envs>/yeast_x5/bin/python -r envs/yeast_x5.pip.txt
 ```
 
+The yeast engine environment can live anywhere. Its default location is `<data_root>/conda_envs/yeast_x5` (the
+install line of the README and of `envs/yeast_x5.pip.txt`); if you create it elsewhere, as above, set `yeast_python`
+in the site file (section 4), else the yeast build looks for the interpreter at the default path and fails.
+
+Where `conda` is not available (e.g. inside a container), use `micromamba`:
+`micromamba create -p <envs>/vcell -f envs/vcell.explicit.txt` creates the core environment from the explicit file
+(a drop-in replacement in an outside check, 2026-11-28); `micromamba create -p <envs>/wholecell_smk -f
+envs/wholecell_smk.yaml` reads the orchestration environment file the same way.
+
+Optional, yeast: the PDF copy of the yeast validation report (`model_validation_and_tuning.pdf`, rendered at the end of
+`validate_all` by Playwright's headless Chromium) needs the system library `libglib-2.0` (on Debian/Ubuntu
+`libglib2.0-0`) plus Chromium's other shared libraries (`playwright install-deps chromium` lists them), which the
+environments do not provide. Without them the PDF step prints `PDF failed (non-fatal ...)` and the build goes on;
+the Markdown report and every result file are made either way.
+
 Platform of the paper builds: Linux x86_64, Python 3.12 (core), Snakemake 8.30. The exact package versions are in
 `envs/`.
 
@@ -138,7 +164,7 @@ results_root: /data/wholecell_builds
 geom_root: /data/wholecell_geom
 yeast_root: /data/yeast_cell_model           # yeast only
 afdb_root: /data/alphafold_v6                # Jurkat only: holds UP000005640_9606_HUMAN_v6.tar
-yeast_python: <envs>/yeast_x5/bin/python     # yeast only (default <data_root>/conda_envs/yeast_x5/bin/python)
+yeast_python: <envs>/yeast_x5/bin/python     # yeast only; REQUIRED unless the env is at <data_root>/conda_envs/yeast_x5
 python: <envs>/vcell/bin/python
 snakemake: <envs>/wholecell_smk/bin/snakemake
 max_workers: 24
@@ -171,8 +197,22 @@ scripts/build_isolated.sh jurkat rebuild 24
 scripts/build_isolated.sh yeast rebuild 24
 ```
 
-To resume a build that stopped, run the Snakemake command recorded in `<build>/launch.log` again from the build folder
-(the launcher refuses an existing build folder).
+**Resuming a build that stopped** (node reset, killed job): `scripts/resume_build.sh <build>`. The launcher refuses an
+existing build folder, so the resume script takes the Snakemake command recorded in `<build>/launch.log`, runs it once
+with `--unlock` (a killed run leaves its lock behind, and the next run stops with `Directory cannot be locked`), and
+relaunches it detached from the build folder as `build_isolated.sh` does: `PYTHONHASHSEED=0`, `setsid nohup`, output
+appended to `<build>/snakemake.log`. The recorded `--rerun-incomplete` reruns the jobs that were interrupted. The
+script refuses while a Snakemake process of that build still runs on the same machine; a run on another node it cannot
+see, so check that it is gone first. The manual equivalent:
+
+```
+cd <build>
+PYTHONHASHSEED=0 <command from launch.log> --unlock      # only if the previous run was killed
+PYTHONHASHSEED=0 setsid nohup <command from launch.log> >> snakemake.log 2>&1 < /dev/null &
+```
+
+A yeast build that was interrupted at step 35 of 40 and resumed this way was identical to an uninterrupted one
+(outside check, 2026-11-27).
 
 The testcell geometry you generate does not match the pinned manifest checksum, because the manifest records the
 generating commit and time and the last bits of two files depend on the code version. The testcell config sets
@@ -187,11 +227,42 @@ paths and timings differ). The paper cells keep the strict check, so use the dep
    `config/paper_builds.yaml` (or the published build's stamp). A different commit or configuration explains any
    difference that follows.
 3. **Content.** `python scripts/ci_compare_builds.py <your build> <published build> --out cmp.json` compares the two
-   folders by content and ignores what legitimately differs (build id, paths, wall-clock fields, logs). Builds of the
-   same commit and configuration with different worker counts are identical (testcell CI). We have not tested other
-   CPUs or library versions; floating-point differences there could change the packing.
+   folders by content and ignores what legitimately differs (build id, paths, wall-clock fields, logs, gzip header
+   times, numba caches). It lists the known run-to-run variable files of the yeast diffusion validation (below)
+   separately and does not count them as differences; `--strict` compares without these rules. Builds of the same
+   commit and configuration are identical, **except for the yeast BD diffusion validation** (below): with different
+   worker counts (testcell CI), and in an outside check (2026-11-24 to 28) on different cluster nodes and after an
+   interrupted and resumed yeast build (testcell, yeast and Jurkat at `37dcd16`). We have not tested other CPUs or
+   library versions; floating-point differences there could change the packing.
 4. **Numbers.** Compare `pack/summary.json` (placed instances, placed mass fraction) and `validate/suite.json` (the
    validation checks C1-C17) with the published build.
+
+**The yeast diffusion validation varies between runs.** The vendored yeast validation (`validate_all`) simulates
+Brownian dynamics (BD) of boxes cut from the packed cell on the GPU (`plugins/yeast/engine/simgpu/engine.py`) and
+scores the resulting diffusion coefficients against literature measurements. The engine is seeded
+(`cp.random.default_rng(seed)`), but it sums forces and torques with floating-point `atomicAdd` / `cp.add.at`, whose
+order of additions changes from run to run; floating-point addition is not associative, so the trajectories and the
+per-tracer D values differ completely between two runs of the same build. Affected files (everything else of the
+model and of the validation is identical):
+- `engine/work/sweeps/*_mf.json` (the crowding sweeps of this build),
+- `engine/work/sweeps_multi/*` (the pooled sweeps),
+- `engine/work/validation/diffusion_benchmark.{json,tsv}` (the benchmark scores computed from them; also the report
+  figure `diffusion_benchmark.png`, written into the build's code copy `_code/plugins/yeast/engine/docs/figures/`).
+
+Test-set values (held-out papers) of three rebuilds with byte-identical models (v9 configuration, commit `37dcd16`;
+outside check 2026-11-28):
+
+| | run 1 | run 2 | run 3 | recorded spread (older configurations X5 / W4 / port, `docs/reference/history/yeast_x5_criteria_addendum_2026-11-17.md`, V3) |
+|---|---|---|---|---|
+| crowding: RMSE log10 absolute / ratio | 0.203 / 0.091 | 0.213 / 0.094 | 0.217 / 0.092 | 0.207-0.218 / 0.090-0.095 |
+| crowding + binding: RMSE log10 absolute / ratio | 0.234 / 0.154 | 0.249 / 0.171 | 0.262 / 0.197 | 0.241-0.263 / 0.163-0.196 |
+| crowding + binding: Spearman (ratio) | 0.9 | 0.7 | 0.4 | not scored |
+
+The size-blind null model (Stokes-Einstein x constant) does not use the simulation and is identical in every run. The
+test set has 15 absolute values and 5 within-paper ratios, so the ratio Spearman moves in steps of 0.1. Do not report a
+single Spearman value (or a single RMSE) of this benchmark without its spread over several runs; compare a rebuild's
+values with the range above, not with one published number. Making the force sums deterministic (sorted or
+fixed-point reduction) would remove this variation; the vendored engine is left unchanged.
 
 ## 7. Structure library rules and build checks (v10)
 

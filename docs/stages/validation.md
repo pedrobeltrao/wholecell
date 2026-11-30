@@ -90,10 +90,20 @@ reported separately.
 | <a id="c11"></a>C11 densities and crowding | mg/ml per volume region (packed + indexed pre-pass + RNA, region volumes of tiles.parquet); N/C = nucleus group / cytosol; excluded-volume φ (bead model, 4 boxes per region) | core `densities`, `crowding` (yeast: run by the suite; pre-pass by group, `validate.densities.preplaced_group_volume`) | cytosol 162.8, nucleoplasm 135.1 (unchanged); φ cytosol 0.074 | cytosol 179.7 vs stage-4 179.6; nucleolus 161.3 vs 166.8, nucleoplasm 111.7 vs 112.8, matrix 175.9 vs 177.6 (stage 4 adds DNA/RNA threads not in the pre-pass index), cell wall 5.8 vs 3.2 (region = outer 60 nm vs wall labels); N/C 0.662 vs 0.628 (legacy nucleoplasm only); φ cytosol 0.079, matrix 0.096 (new) |
 | <a id="c12"></a>C12 ribosomes | NN median vs EM / cryo-ET; concentration | core `ribosome_nn` + suite; yeast adapter (`ribosome_cryoet.py`) | unchanged | unchanged (adapter) |
 | <a id="c13"></a>C13 chromatin | Jurkat frozen v8 metrics; yeast Hi-C, WLC, nucleosomes | core `chromatin` (frozen); yeast adapter | unchanged | unchanged (adapter) |
-| <a id="c14"></a>C14 diffusion benchmark | probe-level \|log10(D_model/D_meas)\| | n/a (BD v2): waits for the common BD engine (plan §6.1) | n/a | n/a |
+| <a id="c14"></a>C14 diffusion benchmark | probe-level \|log10(D_model/D_meas)\| | n/a (BD v2): waits for the common BD engine (plan §6.1); yeast: the vendored benchmark of `validate_all` (`engine/work/validation/diffusion_benchmark.json`) runs but is not a suite row, and varies between runs (below) | n/a | n/a |
 | <a id="c15"></a>C15 proximity / interaction | median per-bait AUROC vs PPI sets | adapter (yeast `proximity_test.py`, gap 10 nm, contacts of the GPU contacts step) | n/a (no BioPlex / OpenCell IP-MS on disk; no Jurkat neighbour code) | PCA 0.815, proximity labelling 0.844, XL-MS 0.994 (snapshot + assembly) |
 | <a id="c16"></a>C16 build integrity | build stamp; validation MANIFEST re-checked; yeast build_stamp MANIFEST.json; `depends_on_geometry_mismatch` (frozen pre-placed modules declared for another package; B6) | core MANIFEST; adapter (yeast) | unchanged | unchanged |
 | <a id="c17"></a>C17 cell-specific extras | labelled, report only | adapter (yeast: tRNA–nucleolus, silent chromatin, DNase, kinase localisation, ER ribosome density, mRNA localisation, condensate negative control, model vacuole; `vacuole_surface` n/a port defect); Jurkat config `extras_na` | fluorescence panels, galleries: n/a (not ported) | 22 values |
+
+**Yeast diffusion benchmark: varies between runs.** The vendored yeast diffusion benchmark (`validate_all`:
+`simgpu/sweeps_pooled.py`, `validation/diffusion.py`) scores diffusion coefficients from GPU Brownian dynamics of boxes
+of the packed cell. The engine is seeded, but sums forces and torques with floating-point `atomicAdd` / `cp.add.at`,
+whose order changes between runs, so `engine/work/sweeps/*_mf.json`, `engine/work/sweeps_multi/*` and
+`engine/work/validation/diffusion_benchmark.{json,tsv}` differ between two runs of the same build (all other suite
+inputs are identical). Three rebuilds of the v9 configuration gave test RMSE log10 absolute / ratio 0.203-0.217 /
+0.091-0.094 (crowding) and 0.234-0.262 / 0.154-0.197 (crowding + binding), and ratio Spearman 0.9, 0.7 and 0.4 (5 test
+ratios); the null model is deterministic. Report these values with their spread, never a single Spearman value
+(`docs/REBUILD.md` section 6).
 
 **Geometry vocabulary fix (A8 phase 2).** The core validation geometry (`geom.PackageGeometry`) named the codes of every
 package with the human engine names; the yeast package (yeast_cell3d_v1: 15 labels, 10 membranes in another order)
