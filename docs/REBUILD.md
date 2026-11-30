@@ -140,9 +140,10 @@ The yeast engine environment can live anywhere. Its default location is `<data_r
 install line of the README and of `envs/yeast_x5.pip.txt`); if you create it elsewhere, as above, set `yeast_python`
 in the site file (section 4), else the yeast build looks for the interpreter at the default path and fails.
 
-Where `conda` is not available (e.g. inside a container), `micromamba` works as a drop-in replacement for the two
-conda environments: `micromamba create -p <envs>/vcell -f envs/vcell.explicit.txt` (the explicit file) and
-`micromamba create -p <envs>/wholecell_smk -f envs/wholecell_smk.yaml` (outside check, 2026-11-28).
+Where `conda` is not available (e.g. inside a container), use `micromamba`:
+`micromamba create -p <envs>/vcell -f envs/vcell.explicit.txt` creates the core environment from the explicit file
+(a drop-in replacement in an outside check, 2026-11-28); `micromamba create -p <envs>/wholecell_smk -f
+envs/wholecell_smk.yaml` reads the orchestration environment file the same way.
 
 Optional, yeast: the PDF copy of the yeast validation report (`model_validation_and_tuning.pdf`, rendered at the end of
 `validate_all` by Playwright's headless Chromium) needs the system library `libglib-2.0` (on Debian/Ubuntu
