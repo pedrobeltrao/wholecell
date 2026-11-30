@@ -74,10 +74,12 @@ def sh(cmd, cwd, env, logfile=None):
         raise SystemExit(f"yeast step failed (exit {r.returncode}): {cmd}")
 
 
-def _link(src, dst):
+def _link(src, dst, relative=False):
+    """symlink dst -> src unless dst exists; relative=True for a link between two places inside the build (engine
+    root <-> engine code), so that the build can be moved or deposited"""
     if not os.path.lexists(dst):
         try:
-            os.symlink(src, dst)
+            os.symlink(os.path.relpath(src, os.path.dirname(dst)) if relative else src, dst)
         except FileExistsError:
             pass
 
@@ -163,7 +165,7 @@ def engine_setup(cfg, bdir, p):
     pipe = os.path.join(E["code"], "pipeline")
     for f in sorted(os.listdir(pipe)):
         if not f.endswith(".py") and os.path.isfile(os.path.join(pipe, f)):
-            _link(os.path.join(pipe, f), os.path.join(E["root"], f))
+            _link(os.path.join(pipe, f), os.path.join(E["root"], f), relative=True)
     # PDB link farm (read in place; new downloads would land in the build)
     src = fi[p["pdb"]]["path"]
     for f in sorted(os.listdir(src)):
@@ -436,7 +438,7 @@ def _code_links(E, py=None):
     if os.path.islink(venv) and os.path.realpath(venv) != os.path.realpath(prefix):
         os.remove(venv)
     _link(prefix, venv)
-    _link(os.path.join(E["root"], "data"), os.path.join(E["code"], "pipeline", "data"))
+    _link(os.path.join(E["root"], "data"), os.path.join(E["code"], "pipeline", "data"), relative=True)
 
 
 def engine_script(cfg, bdir, p):
