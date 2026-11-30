@@ -8,8 +8,8 @@
 #   geom_root     WHOLECELL_GEOM_ROOT       immutable cellgeom_v1 geometry packages: <geom_root>/<cell_id>/<geometry_id>/
 #   yeast_root    WHOLECELL_YEAST_ROOT      OPTIONAL: yeast model input tree (yeast cell only; layout in docs/data_inputs.md)
 #   afdb_root     WHOLECELL_AFDB_ROOT       OPTIONAL: folder with AlphaFold DB proteome tars (Jurkat library build only)
-#   yeast_python  WHOLECELL_YEAST_PYTHON    OPTIONAL: yeast engine env interpreter (yeast cell only; envs/yeast_x5.pip.txt;
-#                                           default <data_root>/conda_envs/yeast_x5/bin/python)
+#   yeast_python  WHOLECELL_YEAST_PYTHON    yeast engine env interpreter (yeast cell only; envs/yeast_x5.pip.txt); default
+#                                           <data_root>/conda_envs/yeast_x5/bin/python, so REQUIRED if the env is elsewhere
 #
 # Placeholders {data_root}, {results_root}, {geom_root}, {yeast_root}, {afdb_root}, {yeast_python} and {repo} in cell configs are
 # resolved from these values (wholecell/config.py). A key that is not set leaves its placeholder unresolved, so a

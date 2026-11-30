@@ -29,6 +29,9 @@ conda env create -f envs/wholecell_smk.yaml -p <envs>/wholecell_smk
 # yeast cell only: the yeast engine env (CPython 3.11; GPU with CUDA 12 for its validation step)
 uv venv --python 3.11.16 <data_root>/conda_envs/yeast_x5 && uv pip install --python <data_root>/conda_envs/yeast_x5/bin/python -r envs/yeast_x5.pip.txt
 ```
+`<data_root>/conda_envs/yeast_x5` is the default location of the yeast engine env. If you create it anywhere else (as
+`docs/REBUILD.md` does, under `<envs>/`), the site key `yeast_python` is required. No `conda` (e.g. in a container):
+`micromamba create -p <envs>/vcell -f envs/vcell.explicit.txt` works the same way (`docs/REBUILD.md` section 3).
 
 Platform used for the paper builds: Linux x86_64 (AMD EPYC 7742), Python 3.12 (core), Snakemake 8.30.
 
@@ -48,7 +51,7 @@ export WHOLECELL_SITE=~/wholecell_site.yaml
 | `geom_root` | `WHOLECELL_GEOM_ROOT` | immutable geometry packages `<geom_root>/<cell>/<geometry_id>/` |
 | `yeast_root` | `WHOLECELL_YEAST_ROOT` | optional; yeast model input tree (yeast only) |
 | `afdb_root` | `WHOLECELL_AFDB_ROOT` | optional; folder with `UP000005640_9606_HUMAN_v6.tar` (Jurkat library) |
-| `yeast_python` | `WHOLECELL_YEAST_PYTHON` | optional; yeast engine interpreter (default `<data_root>/conda_envs/yeast_x5/bin/python`) |
+| `yeast_python` | `WHOLECELL_YEAST_PYTHON` | yeast engine interpreter; required when the env is not at the default `<data_root>/conda_envs/yeast_x5` (then `<data_root>/conda_envs/yeast_x5/bin/python` is used) |
 
 ## Build the testcell (about 5 min on 8 cores)
 ```
@@ -76,6 +79,14 @@ Expected resources (paper builds, 24 cores on one node; stage times from the bui
 |---|---|---|
 | Jurkat | about 15 h | CPU only. Inventory ~10 min, library ~5.5 h, pre-placed ~1.2 h, pack setup ~0.7 h, pack ~5 h, validate ~0.8 h, export ~1.5 h. ~940 M placed instances. |
 | yeast | about 7 h | Pack ~2 h; the vendored yeast validation (`validate_all`) needs 1 NVIDIA GPU and takes ~2.7 h of it. ~24 M placed instances. |
+
+**Validation, and what varies between runs.** Builds of the same commit and configuration are identical (model,
+library, packing and validation; `scripts/ci_compare_builds.py` compares two builds by content), with one exception:
+the yeast GPU Brownian-dynamics diffusion validation (`engine/work/sweeps/*_mf.json`, `engine/work/sweeps_multi/*`,
+`engine/work/validation/diffusion_benchmark.{json,tsv}`). Its force sums use floating-point atomic additions whose
+order changes from run to run, so its scores spread between runs (test ratio Spearman 0.4-0.9 over three rebuilds of
+the v9 configuration; 5 test ratios). Report its values with their spread over several runs, never a single Spearman
+value (`docs/REBUILD.md` section 6).
 
 The paper builds are `paper-jurkat-v10` (commit 37dcd16) and `paper-yeast-v9` (commit 329246b), both full builds from
 this repository (pins: `config/paper_builds.yaml`). The earlier yeast pin (`paper-yeast-u1`) was a downstream-only rerun
