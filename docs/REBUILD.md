@@ -171,8 +171,22 @@ scripts/build_isolated.sh jurkat rebuild 24
 scripts/build_isolated.sh yeast rebuild 24
 ```
 
-To resume a build that stopped, run the Snakemake command recorded in `<build>/launch.log` again from the build folder
-(the launcher refuses an existing build folder).
+**Resuming a build that stopped** (node reset, killed job): `scripts/resume_build.sh <build>`. The launcher refuses an
+existing build folder, so the resume script takes the Snakemake command recorded in `<build>/launch.log`, runs it once
+with `--unlock` (a killed run leaves its lock behind, and the next run stops with `Directory cannot be locked`), and
+relaunches it detached from the build folder as `build_isolated.sh` does: `PYTHONHASHSEED=0`, `setsid nohup`, output
+appended to `<build>/snakemake.log`. The recorded `--rerun-incomplete` reruns the jobs that were interrupted. The
+script refuses while a Snakemake process of that build still runs on the same machine; a run on another node it cannot
+see, so check that it is gone first. The manual equivalent:
+
+```
+cd <build>
+PYTHONHASHSEED=0 <command from launch.log> --unlock      # only if the previous run was killed
+PYTHONHASHSEED=0 setsid nohup <command from launch.log> >> snakemake.log 2>&1 < /dev/null &
+```
+
+A yeast build that was interrupted at step 35 of 40 and resumed this way was identical to an uninterrupted one
+(outside check, 2026-11-27).
 
 The testcell geometry you generate does not match the pinned manifest checksum, because the manifest records the
 generating commit and time and the last bits of two files depend on the code version. The testcell config sets
