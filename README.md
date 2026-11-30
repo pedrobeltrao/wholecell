@@ -1,5 +1,7 @@
 # wholecell
 
+> **Agentic research, not yet verified.** This code and the models it builds were produced largely by AI coding agents (Claude Code) under human direction; they have not been peer reviewed and are still being checked, so use them with care.
+
 A pipeline that builds **whole-cell structural models**: every protein copy of a cell placed as a coarse 3D structure
 inside a measured or analytic cell geometry, together with pre-placed large assemblies (chromatin, cytoskeleton, pores,
 polysomes, ...). One shared pipeline builds different cell types from a cell config plus a cell plugin. The two cells of
