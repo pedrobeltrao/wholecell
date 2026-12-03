@@ -144,13 +144,34 @@ B1_BENCHMARK = {
     "b1_s4p": _setting(rounds=6, thinning=True, squeeze="underfilled", shapes="pack_shapes"),   # S4 + packing shapes
 }
 
+# Next build (plan part C, 2026-12-03): ONE packer preset for both cells, `unified_v1` (PLANNING_NOTES 2026-12-03
+# DECISION lines). Refinement on: size-class rounds (6, equal_volume, alternating phase order) + targeted squeeze
+# (underfilled regions < 0.97, 4 rounds x 60 iterations, insert 0.15); thinning and the shell cap off (the requested
+# copies are what is measured); the v10 try budgets (200 / 25; thin lumens x10 / x16) everywhere, per-region budgets
+# removed; 500 nm tiles (v10; yeast v9 used 200 nm); packing trees = the library's own trees (the unified library's
+# adaptive trees); requests: one stochastic rounding per (species, region) of the float pool table (round_species
+# false), split over tiles by a multinomial proportional to the tile measure (the v10 multinomial and the yeast
+# legacy_x5 methods are this same split; the cell keeps its request method key, which only decides where the
+# per-region totals come from). Cell keys (regions, halo, tiling selection, thin lumens, exclusion zones) stay cell config.
+UNIFIED_V1 = {
+    "max_tries": 200, "give_up": 25, "thin_try_f": 10.0, "thin_giveup_f": 16.0, "budgets": {"per_region": None},
+    "rounds": {"n": 6, "split": "equal_volume", "alternate": True},
+    "thinning": dict(_TH_OFF, enabled=False),
+    "shell_cap": {"enabled": False},
+    "squeeze": {"scope": "underfilled", "threshold": 0.97, "rounds": 4, "iterations": 60, "insert_frac": 0.15},
+    "shapes": {"source": "library"},
+    "tile_nm": 500.0,
+    "requests": {"round_species": False},
+}
+
 # Built-in presets (a cell's pack.presets entry of the same name wins): `common_defaults` (the default when nothing is
 # pinned), `legacy_v7` (nothing merged: the cell's own pack: keys with the v7 DEFAULTS), the B1 benchmark settings.
 DEFAULT_PRESET = "common_defaults"
 
 
 def builtin_presets() -> dict:
-    return {DEFAULT_PRESET: copy.deepcopy(COMMON_DEFAULTS), "legacy_v7": {}, **copy.deepcopy(B1_BENCHMARK)}
+    return {DEFAULT_PRESET: copy.deepcopy(COMMON_DEFAULTS), "legacy_v7": {}, **copy.deepcopy(B1_BENCHMARK),
+            "unified_v1": copy.deepcopy(UNIFIED_V1)}
 
 
 def preset_names(preset) -> list:
