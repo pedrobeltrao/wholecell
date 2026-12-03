@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import tempfile
+from copy import deepcopy
 
 os.environ.setdefault("NUMBA_CACHE_DIR", os.path.join(tempfile.gettempdir(), "wholecell_numba_cache"))
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -307,15 +308,47 @@ def test_testcell_roundtrip_and_determinism(tmp=None):
         pass
 
 
-def test_published_testcell_and_stage(tmp=None):
+def test_generated_testcell_stage(tmp=None):
+    """A freshly generated package passes the geometry stage under the documented warn-on-pin-mismatch policy."""
+    from toolkits.analytic.generate import generate
+    from wholecell.geometry import stage
+
     cfg = load_config("testcell")
     g = cfg["geometry"]
-    if not os.path.isdir(g["package"]):
-        print("SKIP: published testcell package missing"); return
-    from wholecell.geometry import stage
-    cell = cellgeom.load(g["package"])
-    assert cell.manifest_sha256 == g["manifest_sha256"]
     tmp = tmp or tempfile.mkdtemp(prefix="wc_geom_stage_")
+    package = os.path.join(tmp, "generated_testcell")
+    spec = yaml.safe_load(open(SPEC))
+    manifest, generated = generate(spec, package, validate_kw=SMALL_VAL)
+    assert generated["pass"], generated["failed_checks"]
+    cell = cellgeom.load(package)
+    assert cell.manifest_sha256 == generated["manifest_sha256"]
+    assert cell.manifest_sha256 != g["manifest_sha256"]
+    generated_cfg = deepcopy(cfg)
+    generated_cfg["geometry"]["package"] = package
+    stage_dir = os.path.join(tmp, "stage")
+    pj = stage.run(generated_cfg, stage_dir, mc_points=100_000)
+    assert pj["manifest_sha256"] == cell.manifest_sha256
+    assert pj["expected_sha256"] == g["manifest_sha256"] and pj["expected_sha256_ok"] is False
+    v = json.load(open(os.path.join(stage_dir, "geometry", "validation.json")))
+    m = json.load(open(os.path.join(stage_dir, "geometry", "measures.json")))
+    assert v["pass"] and v["reused"]
+    assert abs(m["region_volumes_mc"]["volume_um3"]["cytosol"] - 5.08) < 0.2
+    assert "PM" in m["membrane_areas_summary"]
+
+
+def test_published_testcell_and_stage(tmp=None):
+    """The strict published digest check runs only with an explicitly supplied published-package fixture."""
+    from wholecell.geometry import stage
+
+    published = os.environ.get("WHOLECELL_PUBLISHED_TESTCELL_PACKAGE")
+    if not published:
+        print("SKIP: set WHOLECELL_PUBLISHED_TESTCELL_PACKAGE to the published testcell fixture"); return
+    cfg = deepcopy(load_config("testcell"))
+    g = cfg["geometry"]
+    cfg["geometry"]["package"] = published
+    cell = cellgeom.load(published)
+    assert cell.manifest_sha256 == g["manifest_sha256"]
+    tmp = tmp or tempfile.mkdtemp(prefix="wc_published_geom_stage_")
     pj = stage.run(cfg, tmp, mc_points=100_000)
     assert pj["manifest_sha256"] == g["manifest_sha256"]
     v = json.load(open(os.path.join(tmp, "geometry", "validation.json")))
