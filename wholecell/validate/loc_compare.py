@@ -214,7 +214,7 @@ def mapping_table(C, overwrite=False):
     rows.append(dict(source="HPA", term="Predicted to be secreted (extracellular column)", comp="", model_regions="", flag="ignored", weight=""))
     for t, c in C.OC_MAP.items():
         rows.append(dict(source="OpenCell", term=t, comp=c, model_regions=reg_of.get(c, ""),
-                         flag="no_nucleolus" if "nucleolus" in t else "", weight="grade 3: 1, grade 2: 0.6, grade 1: 0.3 (held out)"))
+                         flag="no_nucleolus" if "nucleolus" in t else "", weight="grade 3: 1, grade 2: 0.6, grade 1: 0.3 (OpenCell evaluation reference)"))
     for rx, c, fl in C.UP_RULES:
         rows.append(dict(source="UniProt CC / GO-CC (regex on location head)", term=rx, comp=c, model_regions=reg_of.get(c, ""), flag=fl,
                          weight=f"UniProt: every statement main, x{C.W_UNIPROT}; GO-CC: support only, x{C.W_GO}"))
@@ -454,6 +454,34 @@ def _agg(df, sc_col, mass):
     return dict(unweighted=round(float(df[sc_col][m].mean()), 4), mass_weighted=round(float((df[sc_col][m] * w).sum() / w.sum()), 4)) if m.any() else None
 
 
+def _localisation_preset(cfg):
+    return (((cfg.get("inventory", {}) or {}).get("params", {}) or {}).get("localisation", {}) or {}).get("preset", "common")
+
+
+def _calibration_relation(name, cl, preset="common"):
+    """Describe reference-set provenance; this metadata does not adjust scores."""
+    if preset != "common":
+        return dict(independent=None, relation="legacy_preset_relation_unassessed",
+                    detail=f"Calibration relationship is unassessed for the {preset} preset; shared common-preset calibration settings are inactive.")
+    if name == "opencell":
+        return dict(independent=False, relation="cross_assay_with_aggregate_calibration_reuse",
+                    detail="HEK293T endogenous-tag reference; cross-assay comparison, but the shared imaging-background estimate reuses aggregate OpenCell and HPA-JURKAT calibration evidence.")
+    if name == f"hpa_{cl}_holdout_half":
+        return dict(independent=False, relation="gene_disjoint_with_shared_background_calibration",
+                    detail="Genes are excluded from category-ratio calibration, but the shared imaging-background estimate uses aggregate HPA-JURKAT evidence.")
+    if name == f"hpa_{cl}_fit_half":
+        return dict(independent=False, relation="calibration_fit_set",
+                    detail="This frozen HPA-JURKAT gene half is used for category-ratio calibration.")
+    if name == f"hpa_{cl}":
+        return dict(independent=False, relation="same_assay_with_aggregate_calibration_reuse",
+                    detail="HPA-JURKAT reference; shares aggregate HPA-JURKAT evidence with imaging-background calibration.")
+    if name == "hpa_test_half":
+        return dict(independent=False, relation="gene_split_with_shared_background_calibration",
+                    detail="The MD5 test half is not the frozen category-ratio fit split; the shared imaging-background estimate is not restricted to this MD5 split.")
+    return dict(independent=False, relation="aggregate_reference_not_holdout",
+                detail="Aggregate HPA consensus reference; not a hold-out from calibration.")
+
+
 def holdout(C, overwrite=False):
     T = pd.read_csv(os.path.join(C.out, "loc_compare.tsv"), sep="\t", index_col=0)
     S = sources(C, T); J = cellline_refs(C)
@@ -495,17 +523,21 @@ def holdout(C, overwrite=False):
                sets={})
     desc = {f"hpa_{cl}": f"HPA ICC/IF annotations made on {CL} cells (antibodies with only 'uncertain' reliability excluded)",
             "opencell": "OpenCell (HEK293T endogenous tags), grades 3/2/1 = 1/0.6/0.3; best grade = main",
-            "hpa_test_half": "HPA consensus (main 1 / additional 0.3, reliability-weighted) for the md5 test half of genes",
-            "hpa_consensus_all": "HPA consensus for every gene with HPA data and reliability weight > 0 (not a hold-out)",
-            f"hpa_{cl}_holdout_half": f"CLEAN hold-out: HPA {CL} annotations for the frozen hold-out half (val list)",
-            f"hpa_{cl}_fit_half": f"HPA {CL} annotations for the frozen fit half (not a hold-out)"}
-    clean = set(C.lc.get("clean_sets", ["opencell", f"hpa_{cl}_holdout_half"]))
+            "hpa_test_half": "HPA consensus (main 1 / additional 0.3, reliability-weighted) for the MD5-defined half of genes",
+            "hpa_consensus_all": "HPA consensus for every gene with HPA data and reliability weight > 0",
+            f"hpa_{cl}_holdout_half": f"HPA {CL} annotations for the frozen gene-disjoint half (val list)",
+            f"hpa_{cl}_fit_half": f"HPA {CL} annotations for the frozen fit half (val list)"}
+    preset = _localisation_preset(C.cfg)
     for (name, mode), sub in R.groupby(["set", "mode"]):
         sub = sub.set_index("gene"); m = sub.mass_pg
+        relation = _calibration_relation(name, cl, preset)
         d = out["sets"].setdefault(name, dict(description=desc.get(name, name), n_genes=int(len(sub)), mass_pg=round(float(m.sum()), 3),
-                                              clean=name in clean))
+                                              clean=relation["independent"], calibration_relation=relation))
         d[mode] = {k: _agg(sub, k, m) for k in ("agree", "agree_tvd", "tophit", "supported_mass", "main_present")}
     out["leakage_notes"] = list(C.lc.get("leakage_notes", []) or [])
+    if preset != "common":
+        out["leakage_notes"] = [note for note in out["leakage_notes"]
+                                if "OpenCell is cross-assay" not in note]
     if C.HOLDOUT_EXCLUDE:
         out["excluded_genes"] = sorted(C.HOLDOUT_EXCLUDE)
     out["references"] = {k: dict(path=v, md5=common.md5(v) if v and os.path.exists(v) else None) for k, v in C.REF.items()}
