@@ -29,7 +29,8 @@ import os
 
 import numpy as np
 
-KEYS = ("method", "totals", "lib_order", "shape_volumes", "thinning", "organisation")
+KEYS = ("method", "totals", "lib_order", "shape_volumes", "thinning", "organisation", "round_species")   # round_species: multinomial only
+                                                     # (legacy_x5 totals are floats, rounded once per (type, region))
 
 
 def _path(bdir, v):

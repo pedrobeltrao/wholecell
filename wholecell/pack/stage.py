@@ -19,7 +19,8 @@
            selected volume) and membrane areas (meas_h_nm marching cubes per membrane SDF)    -> tiles.parquet
   organisation  (pack.organisation on) STRING network profiles, field loadings and partner CSR
            -> organisation/{network.npz, partners.npz, network.json}
-  counts   expected copies per (tile, library, region): pack-table copies minus pre-pass consumption, mapped to regions
+  counts   expected copies per (tile, library, region): pack-table copies minus pre-pass consumption (rounded to integers
+           unless pack.requests.round_species is false), mapped to regions
            (pack.region_map + mapping rules, area factors, open-face scaling) and split over tiles by a multinomial
            proportional to the tile measure (seed stream pack.counts)                 -> counts.npz, libs.json
   index    pre-pass instances and RNA beads bucketed per tile (index drops applied) -> preplaced_*.npy, mrna_*.npy
@@ -310,14 +311,14 @@ def _decompose(p, I, LIB, led, log=print):
     I = I.copy()
     for parent, grp in D.groupby("parent", sort=False):
         ii = I.index[I.ing_id == parent]
-        if not len(ii) or int(I.at[ii[0], "copies"]) <= 0 or parent in LIB:
+        if not len(ii) or I.at[ii[0], "copies"] <= 0 or parent in LIB:
             continue
-        i = ii[0]; C = int(I.at[i, "copies"]); w = json.loads(I.at[i, "comp_weights"])
+        i = ii[0]; C = I.at[i, "copies"]; w = json.loads(I.at[i, "comp_weights"])     # int, or float (round_species off)
         for r in grp.itertuples():
             add = C * int(r.n)
             jj = I.index[I.ing_id == r.subunit]
             if len(jj):
-                j = jj[0]; c0 = int(I.at[j, "copies"]); w0 = json.loads(I.at[j, "comp_weights"])
+                j = jj[0]; c0 = I.at[j, "copies"]; w0 = json.loads(I.at[j, "comp_weights"])
                 keys = list(dict.fromkeys(list(w0) + list(w)))
                 I.at[j, "comp_weights"] = json.dumps({k: (c0 * w0.get(k, 0.0) + add * w.get(k, 0.0)) / (c0 + add) for k in keys})
                 I.at[j, "copies"] = c0 + add
@@ -355,7 +356,7 @@ def _index_returns(p, I, led, log=print):
         ii = I.index[I.ing_id == tgt]
         if not len(ii):
             raise ValueError(f"pack.index_drops {r.name}: return_to_pool target {tgt} is not a pack-table species")
-        I.at[ii[0], "copies"] = int(I.at[ii[0], "copies"]) + int(r.n)
+        I.at[ii[0], "copies"] = I.at[ii[0], "copies"] + int(r.n)
         led.add("index_drop_returned", tgt, r.n, I.at[ii[0], "mass_da"], True, f"{r.name}: {r.reason} (returned to the pool)")
         log(f"  {tgt}: {int(r.n):,} copies of index drop '{r.name}' ({r.lib}) returned to the pool", flush=True)
     return I
@@ -424,7 +425,15 @@ def step_counts(cfg, bdir, kw):
         I.at[i, "comp_weights"] = json.dumps(nw)
         print(f"  {k}: {c_:,} pre-pass copies taken from key '{key}' ({C_ * w[key] - c_:,.0f} left there)", flush=True)
     total_pg = float((I.copies * I.mass_da).sum() / AVOGADRO * 1e12)
-    I["copies"] = (I.copies - I.ing_id.map(consumed).fillna(0)).clip(lower=0).round().astype(np.int64)
+    I["copies"] = (I.copies - I.ing_id.map(consumed).fillna(0)).clip(lower=0)
+    # pack.requests.round_species (default true = v7 / v10): species copies rounded to integers here, before the
+    # stochastic rounding of each (species, region) share below. False (preset unified_v1: the float pool table of the
+    # unified assembly): no rounding here, one stochastic rounding per (species, region) only.
+    round_species = bool((p.pc.get("requests") or {}).get("round_species", True))
+    if round_species:
+        I["copies"] = I.copies.round().astype(np.int64)
+    else:
+        I["copies"] = I.copies.astype(np.float64)
     LIB = p.library()
     led = CopyLedger(p)
     I = _index_returns(p, I, led)
