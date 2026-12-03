@@ -256,9 +256,26 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
     status = {}
     mono = {}; cplx = []; pdbs = []; curated = []
     row_entry = {}
+    sf = None
+    if any(str(s).startswith("pdb:") for s in S.struct_src):
+        sf = pd.read_csv(_path(cfg, bdir, uc["sifts"]), sep="\t", comment="#",
+                         usecols=["PDB", "CHAIN", "SP_PRIMARY", "RES_BEG", "RES_END", "SP_BEG"], dtype=str)
+        sf = sf[sf.PDB.isin({parse_struct_src(s)[1].lower() for s in S.struct_src if str(s).startswith("pdb:")})]
+    pdb_maps = {}                                         # entry id -> chain map (one entry per (pdb, assembly, map))
     for r in S.to_dict("records"):
         k, v, asm = parse_struct_src(r["struct_src"])
         eid = entry_id(k, v, asm)
+        if k == "pdb":
+            cm = parse_chain_map(r.get("chain_map", ""))
+            if not cm:                                    # homo-oligomers: every SIFTS chain of the row's accessions
+                ra = {a for a in str(r.get("accs", "")).split(";") if a}
+                s_ = sf[sf.PDB == v.lower()]
+                cm = {c: a for c, a in zip(s_.CHAIN, s_.SP_PRIMARY) if a in ra}
+                r["chain_map"] = ",".join(f"{c}={a}" for c, a in sorted(cm.items()))
+            key = r["chain_map"] if cm else ""
+            if eid in pdb_maps and pdb_maps[eid] != key:  # the same entry for another subunit set: its own entry id
+                eid = f"{eid}_{hashlib.md5(key.encode()).hexdigest()[:6]}"
+            pdb_maps.setdefault(eid, key)
         row_entry[r["ing_id"]] = (k, eid)
         if k == "afdb_monomer":
             mono[eid] = v
@@ -282,9 +299,6 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
         _, s2 = build_af_complexes(sorted(set((a, b, tuple(c)) for a, b, c in cplx)), dirs, feats, P, nproc, lib)
         status.update(s2)
     if pdbs:
-        sf = pd.read_csv(_path(cfg, bdir, uc["sifts"]), sep="\t", comment="#",
-                         usecols=["PDB", "CHAIN", "SP_PRIMARY", "RES_BEG", "RES_END", "SP_BEG"], dtype=str)
-        sf = sf[sf.PDB.isin({p[1].lower() for p in pdbs})]
         dedup = {p[0]: p for p in pdbs}
         _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib, tar=tar, idx=idx,
                           pdb_dirs_extra=[_path(cfg, bdir, d) for d in uc.get("pdb_dirs_extra", [])])
