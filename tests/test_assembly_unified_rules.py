@@ -91,7 +91,20 @@ def test_2b_median_of_measured():
     r = st.copies_rule([(g, 1.0, [g]) for g in ("A", "B", "CD247")], "tcr")  # required subunit: raised, never left out
     assert r["excluded"] == [] and r["raise_map"]["CD247"] == "required_subunit"
     r = st.copies_rule([(g, 1.0, [g]) for g in "ABC"], "rated", rated={"A", "B"})   # C not rated: raised, not left out
-    assert r["n"] == 950.0 and r["excluded"] == [] and r["raise_map"]["C"] == "median_rule"
+    assert r["n"] == 900.0 and r["excluded"] == [] and r["raise_map"]["C"] == "median_rule"
+
+
+def test_2d_two_measured_types_limiting_partner():
+    # rev. v6 (Pedro 2026-12-03): with 2 measured types copies = the smaller one, nothing left out (LAT1-4F2: SLC7A5 101k
+    # vs SLC3A2 866k builds at SLC7A5 copies); the 4x rule needs >= 3 measured types
+    st = _state({"SLC3A2": (866e3, True, True, 7e4, "P1"), "SLC7A5": (101e3, True, True, 5e4, "P2"),
+                 "U": (10, False, True, 1e4, "P3")})
+    r = st.copies_rule([(g, 1.0, [g]) for g in ("SLC3A2", "SLC7A5")], "lat1")
+    assert r["n"] == 101e3 and r["excluded"] == [] and r["raise_map"] == {"SLC3A2": "median_rule", "SLC7A5": "median_rule"}
+    r = st.copies_rule([(g, 1.0, [g]) for g in ("SLC3A2", "SLC7A5", "U")], "lat1+u")    # an unmeasured third: raised
+    assert r["n"] == 101e3 and r["excluded"] == [] and r["raise_map"]["U"] == "untrusted_subunit"
+    st2 = _state({"A": (1000, True, True, 5e4, "PA")})
+    assert st2.copies_rule([("A", 2.0, ["A"])], "homo")["n"] == 500.0                     # single type: unchanged
 
 
 def test_2c_measured_by_rule_prefix():
@@ -103,11 +116,34 @@ def test_2c_measured_by_rule_prefix():
                           rule_ids=["source.a", "impute.rna_loglog", "impute.rna_off", "absent.jurkat_zero_genes",
                                     "source.a"])).to_csv(ct, sep="\t", index=False)
         st = types.SimpleNamespace(o=o, inv0={"M": 10.0, "I": 5.0, "Z": 0.0, "X": 3.0, "MT": 7.0},
-                                   frozen=lambda k: ct)
+                                   frozen=lambda k: ct, inputs={}, acc={})
         st.free = dict(st.inv0)
         tr, why, ex = U.trust_flags(st)
-    assert tr == {"M": True, "I": False, "Z": False, "X": False, "MT": True}      # mtDNA genes: measured like any other
+    assert tr == {"M": True, "I": False, "Z": False, "X": False, "MT": True}      # no encoded_in input: like any other
     assert ex == {"M": True, "I": True, "Z": False, "X": False, "MT": True}
+
+
+def test_2e_mitochondrially_encoded_unmeasured():
+    # rev. v6: genome of origin from UniProt 'Encoded in' (inputs.encoded_in), no hand list: unmeasured and expressed,
+    # also at 0 copies (yeast ATP8, not in PaxDb), so raised to the complex count and never left out
+    o = AS.options({"preset": "unified_v1"})
+    assert o["trust"]["unmeasured_encoded_in"] == ["Mitochondrion"]
+    with tempfile.TemporaryDirectory() as d:
+        ct, en = os.path.join(d, "copies.tsv"), os.path.join(d, "enc.tsv")
+        pd.DataFrame(dict(gene=["N", "COX1", "ATP8"], source=["paxdb", "paxdb", "not_in_paxdb"],
+                          rule_ids=["source.a", "source.a", "missing.zero"])).to_csv(ct, sep="\t", index=False)
+        pd.DataFrame({"Entry": ["P00401", "P00856", "Q0"], "Encoded in": ["Mitochondrion", "Mitochondrion", ""]}).to_csv(
+            en, sep="\t", index=False)
+        st = types.SimpleNamespace(o=o, inv0={"N": 1e4, "COX1": 600.0, "ATP8": 0.0}, inputs={"encoded_in": "x"},
+                                   acc={"N": "Q0", "COX1": "P00401", "ATP8": "P00856"},
+                                   frozen=lambda k: en if k == "encoded_in" else ct)
+        st.free = dict(st.inv0)
+        tr, why, ex = U.trust_flags(st)
+    assert tr == {"N": True, "COX1": False, "ATP8": False} and ex == {"N": True, "COX1": True, "ATP8": True}
+    s2 = _state({"A": (1e4, True, True, 5e4, "PA"), "B": (9e3, True, True, 5e4, "PB"), "C": (8e3, True, True, 5e4, "PC"),
+                 "COX1": (600, False, True, 5e4, "P00401"), "ATP8": (0, False, True, 8e3, "P00856")})
+    r = s2.copies_rule([(g, 1.0, [g]) for g in ("A", "B", "C", "COX1", "ATP8")], "cplx")
+    assert r["n"] == 9e3 and r["excluded"] == [] and r["raise_map"]["ATP8"] == "untrusted_subunit"
 
 
 def test_3_stoichiometry_gcd_and_homo_chains():
@@ -186,7 +222,7 @@ def test_10_gate():
                 comp_weights={"cytosol": 1.0}), raise_ok=r["raise_map"])
     st.df = pd.DataFrame(dict(gene=list("ABD")))
     L, B, bad = U.gate(st)
-    assert len(bad) == 0 and abs(B.set_index("gene").raised["D"] - (750 - 5)) < 1e-9
+    assert len(bad) == 0 and abs(B.set_index("gene").raised["D"] - (500 - 5)) < 1e-9
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ def rna_e61(ctx):
     h = pd.read_csv(_files(ctx, hspec)[0], sep="\t")
     ens2sym = dict(zip(h.Gene, h["Gene name"]))
     pc = set(pd.read_csv(ctx.frozen(p["protein_coding_frozen"]), sep="\t", usecols=["Gene Names (primary)"]).iloc[:, 0].dropna())
+    if p.get("split_primary_names"):          # next build (2026-12-03): 'H2AC4; H2AC8' -> both names are protein coding
+        pc = {x for v in pc for x in str(v).split("; ")}    # (v10: such genes were dropped from the RNA table)
     rna = {}
 
     def rsem(f):

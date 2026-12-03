@@ -11,6 +11,8 @@ secms: {source_id: null, condition: null, replicate: null}    # SEC-MS run feedi
 trust:                           # measured = inventory copies > 0 and none of these copies-table rule-id prefixes
   untrusted_rule_prefixes: [impute., absent., missing., adjust.v8.copy_fixes]   # imputed / zero / override
   not_expressed_rule_prefixes: [absent., missing.]      # expressed = copies > 0 and none of these (zero / off = 0 copies)
+  unmeasured_encoded_in: [Mitochondrion]   # Pedro 2026-12-03 (v6): proteins of the mitochondrial genome (UniProt 'Encoded in',
+                                           # inputs.encoded_in) are unmeasured (raised, never left out) and expressed
 
 copies_rule:                     # Pedro 2026-12-03: an assembly is built only if every subunit is expressed; copies = median
                                  # over the MEASURED subunits of free / stoich (>= 2 measured subunit types for a heteromeric
@@ -18,6 +20,8 @@ copies_rule:                     # Pedro 2026-12-03: an assembly is built only i
                                  # others below it and the unmeasured ones are raised to it (ledger 'raise', rules median_rule /
                                  # untrusted_subunit); the excess stays free.
   outlier_ratio: 4.0
+  outlier_min_measured: 3        # Pedro 2026-12-03 (v6): the median + 4x rule needs >= 3 measured subunit types; with 2, copies =
+                                 # the smaller (limiting partner), nothing left out (e.g. LAT1-4F2 at SLC7A5 copies)
   required_subunits: [CD247]     # obligate subunits raised to the median instead of left out (Pedro 2026-12-03): CD3 zeta is
                                  # required for surface TCR-CD3 (Sussman 1988; Call 2002); 16 kDa, likely under-detected by MS
 

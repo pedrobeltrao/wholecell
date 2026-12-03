@@ -5,6 +5,13 @@
 # Merge notes (with part B / C): the localisation rule sets jurkat.v4 / v7 must run with copies_in_assembly: true (their copy
 # edits v4.b/d/e/g/h and v7.N8 are assembly rules now); pack requests must not round species copies (float table).
 frozen_inputs:
+  next_uniprot_encoded_in_human:
+    path: "{data_root}/data/inputs_cache/uniprot_encoded_in_2026-12-03/human_encoded_in_mitochondrion.tsv"
+    md5: 140deaf89c3f31fe7e1d438d97dd922e
+    why: "UniProt 'Encoded in' = Mitochondrion: proteins of the mitochondrial genome (copies rule: unmeasured, Pedro 2026-12-03 v6)"
+    kind: annotation
+    url: "https://rest.uniprot.org/uniprotkb/stream?query=(organism_id:<taxon>) AND (encoded_in:mitochondrion)"
+    version: "UniProt (fetched 2026-12-03)"
   next_afdb_complex_models_extra:
     path: "{data_root}/data/inputs_cache/afdb_complex_models_2026-12-03/models"
     manifest: "{repo}/plugins/jurkat/data/library/afdb_complex_models_extra_manifest.tsv.gz"
@@ -47,10 +54,13 @@ frozen_inputs:
     why: "AF vs PDB interface agreement (part B; agree = interface-residue Jaccard >= 0.3; no_contacting_pdb_pair)"
     kind: structure
 inventory:
+  copies:                              # next build only (2026-12-03 rev. v6; v10 keeps the old mapping): reviewed entries
+    annotation: {alt_accessions: true} # sharing a gene name -> the one the proteome measured (RPL36 Q9Y3U8, not alt-ORF C0HME6)
   adapters:
     assembly: assembly_unified
   ingredients: assembly.unified
   params:
+    jurkat.rna_e61: {split_primary_names: true}   # next build only: 'H2AC4; H2AC8' names are protein coding (H2AC4 was missing)
     assembly_unified:
       preset: unified_v1
       overrides:
@@ -87,6 +97,7 @@ inventory:
         afdb_homodimers_models: lib_afdb_complex_models
         afdb_models_extra: next_afdb_complex_models_extra   # an AF pair without a model file does not pass (part C)
         af_pdb_interface: next_af_pdb_interface          # B2 guard (part B)
+        encoded_in: next_uniprot_encoded_in_human      # genome of origin (mitochondrion -> unmeasured)
       data:
         machines: plugins/jurkat/data/assembly/unified/machines.tsv            # PDB list (rev. 2026-12-03)
         paralog_families: plugins/jurkat/data/assembly/unified/paralog_families.tsv

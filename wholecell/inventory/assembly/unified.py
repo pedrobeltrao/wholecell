@@ -259,10 +259,12 @@ class UnifiedState(IngredientState):
     # ---- copies rule (A5)
     def copies_rule(self, units, label, record=True, rated=None):
         """units: list of (unit_id, stoich, [genes]) (a unit = a gene or a family of genes encoding the same protein).
-        Every unit must be expressed (any of its genes); copies = median over the measured units (any gene measured) of
-        free / stoich; >= 2 measured unit types for a heteromeric assembly; a measured unit > outlier_ratio below the
-        median is left out unless it holds a copies_rule.required_subunits gene (raised instead); the others below the
-        median and the unmeasured units are raised to it (raise_map: gene -> rule id).
+        Every unit must be expressed (any of its genes); >= 2 measured unit types for a heteromeric assembly; copies =
+        the median over the measured units (any gene measured) of free / stoich when >= outlier_min_measured (3) measured
+        types, where a measured unit > outlier_ratio below the median is left out unless it holds a
+        copies_rule.required_subunits gene (raised instead); with 2 measured types (or a single-unit assembly) copies =
+        the smaller of them (the limiting partner), nothing left out (Pedro 2026-12-03, rev. v6). Units below the copies
+        and the unmeasured units are raised to it (raise_map: gene -> rule id).
         rated: unit ids that set the median (default: all; the yeast pre-ribosomes rate their assembly factors only);
         the other units are raised to it (rule median_rule) and never left out.
         Returns dict(n, excluded=[unit ids left out], untrusted=[unit ids], raise_map, why) (n = 0 with why)"""
@@ -284,10 +286,14 @@ class UnifiedState(IngredientState):
             if record:
                 self.rule_rows.append(_rule_row(self.step, out, avail))
             return out
-        med = float(np.median([avail[u] for u in trusted]))
-        out["median_trusted"] = med
         req = set(ro.get("required_subunits") or ())     # obligate subunits: raised to the median, never left out
-        low = lambda u: avail[u] * float(ro["outlier_ratio"]) < med
+        if len(trusted) < int(ro["outlier_min_measured"]):   # 1-2 measured types: the limiting one, nothing left out
+            med = float(min(avail[u] for u in trusted))
+            low = lambda u: False
+        else:                                            # >= 3: the median; a measured unit > outlier_ratio below is left out
+            med = float(np.median([avail[u] for u in trusted]))
+            low = lambda u: avail[u] * float(ro["outlier_ratio"]) < med
+        out["median_trusted"] = med
         out["excluded"] = [u for u in trusted if low(u) and not req.intersection(gen[u])]
         keep = [u for u, _, _ in units if u not in out["excluded"]]
         if len(keep) < need:
@@ -350,19 +356,28 @@ def load_protein_table(st):
 def trust_flags(st):
     """measured (trusted) = inventory copies > 0 and no copies-table rule id with an untrusted prefix (imputation,
     absence, overrides: options.trust.untrusted_rule_prefixes); expressed = inventory copies > 0 and no rule id with a
-    trust.not_expressed_rule_prefixes prefix (absent., missing.). Returns (trusted, reason, expressed)."""
+    trust.not_expressed_rule_prefixes prefix (absent., missing.); proteins whose UniProt 'Encoded in' is one of
+    trust.unmeasured_encoded_in (inputs.encoded_in; the mitochondrial genome) are unmeasured and expressed.
+    Returns (trusted, reason, expressed)."""
     to = st.o["trust"]
     ct = pd.read_csv(st.frozen("copies_table"), sep="\t")
     ct = ct.drop_duplicates("gene").set_index("gene")
     pre = tuple(to.get("untrusted_rule_prefixes") or ())
     off = tuple(to.get("not_expressed_rule_prefixes") or ())
+    org = set(to.get("unmeasured_encoded_in") or ())
+    enc = set()
+    if org and st.inputs.get("encoded_in"):           # genome of origin (UniProt 'Encoded in'): organelle-encoded proteins
+        E = pd.read_csv(st.frozen("encoded_in"), sep="\t", dtype=str, keep_default_na=False)
+        enc = set(E.Entry[E["Encoded in"].isin(org)])
     trusted, why, expressed = {}, {}, {}
     for g in st.free:
         rules = [x for x in str(ct.loc[g].get("rule_ids", "")).split(";") if x] if g in ct.index else []
         inv = float(st.inv0.get(g, 0.0))
         expressed[g] = inv > 0 and not (off and any(x.startswith(off) for x in rules))
         bad = [x for x in rules if x.startswith(pre)] if pre else []
-        if g not in ct.index:
+        if st.acc.get(g) in enc:                      # unmeasured (raised, never left out) and expressed, also at 0 copies
+            trusted[g], why[g], expressed[g] = False, f"encoded in {'/'.join(sorted(org))} (unmeasured)", True
+        elif g not in ct.index:
             trusted[g], why[g] = False, "not in the copies table"
         elif not inv > 0:
             trusted[g], why[g] = False, "zero copies"

@@ -14,3 +14,4 @@ CPX-2386	7ob9	copies_rule			RNA polymerase I (structure the PDB rule chose for C
 CPX-2393	7ae1	copies_rule			RNA polymerase III (structure the PDB rule chose for CPX-2393 in assembly_v4)
 CPX-2470	6wm2	copies_rule			V-ATPase (structure the PDB rule chose for CPX-2470 in assembly_v4)
 CPX-6482	9bbc	copies_rule			TCR-CD3 (9BBC; 6JXR was not used: SIFTS maps its beta chain to P0DSE2, a clonotype entry not in the inventory)
+CPX-6151	8h9s	copies_rule			mitochondrial ATP synthase (8H9S); a listed machine because Complex Portal CPX-6151 lists both subunit g paralogs (ATP5MG and the not-expressed ATP5MGL); 8H9S maps g to ATP5MG

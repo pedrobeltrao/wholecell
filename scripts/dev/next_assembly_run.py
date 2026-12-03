@@ -6,7 +6,9 @@
           in OUT/engine (root links, work = frozen work seed copy, lib = the few v9 library entries the plugin machines read,
           pdb = link farm), config yeast.yaml + config/fragments/next_assembly_yeast.yaml
 
-    WHOLECELL_SITE=<site> PYTHONHASHSEED=0 python scripts/dev/next_assembly_run.py {jurkat|yeast} OUT
+    WHOLECELL_SITE=<site> PYTHONHASHSEED=0 python scripts/dev/next_assembly_run.py {jurkat|yeast} OUT [--inventory DIR] [JSON]
+  --inventory DIR: Jurkat inventory (inventory/v0, inventory/copies, inventory/secms) from DIR instead of v10, e.g. the
+  next-build inventory of scripts/dev/next_inventory_run.py (RPL36 / H2AC4 mapping fixes)
 Outputs in OUT/inventory/assembly (never written into the builds).
 """
 from __future__ import annotations
@@ -28,7 +30,7 @@ from assembly_regression_check import V9, V10, link_inputs, yeast_engine  # noqa
 YEAST_LIB_FILES = []      # rev. 2026-12-03: no engine library entries are read (machines and pre-ribosomes from the PDB builder)
 
 
-def main(cell, out, extra=None):
+def main(cell, out, extra=None, inventory=None):
     os.environ.setdefault("PYTHONHASHSEED", "0")
     from wholecell.config import load
     from wholecell.inventory.assembly import run_standalone
@@ -43,7 +45,7 @@ def main(cell, out, extra=None):
     if os.path.exists(os.path.join(out, "inventory", "assembly")):
         shutil.rmtree(os.path.join(out, "inventory", "assembly"))
     if cell == "jurkat":
-        link_inputs(V10, out, ["inventory/v0/inventory_v0.tsv", "inventory/copies/copies.tsv", "inventory/secms"])
+        link_inputs(inventory or V10, out, ["inventory/v0/inventory_v0.tsv", "inventory/copies/copies.tsv", "inventory/secms"])
         plugins = ["plugins.jurkat"]
     else:
         if cfg["inventory"]["copies"].get("adjustments"):
@@ -92,4 +94,8 @@ def main(cell, out, extra=None):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+    a = sys.argv[3:]
+    inv = None
+    if "--inventory" in a:
+        i = a.index("--inventory"); inv = a[i + 1]; a = a[:i] + a[i + 2:]
+    main(sys.argv[1], sys.argv[2], a[0] if a else None, inventory=inv)

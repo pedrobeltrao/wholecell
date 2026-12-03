@@ -6,6 +6,13 @@
 # (membrane orientability of complexes / dimers / oligomers; library entries of the plugin machines); the pack table
 # builder assembly.unified replaces yeast.x5_ingredients (struct_src per row, B4).
 frozen_inputs:
+  next_uniprot_encoded_in_yeast:
+    path: "{data_root}/data/inputs_cache/uniprot_encoded_in_2026-12-03/yeast_encoded_in_mitochondrion.tsv"
+    md5: 1adbe6df5d3fd87a2cd7ce2186780aa3
+    why: "UniProt 'Encoded in' = Mitochondrion: proteins of the mitochondrial genome (copies rule: unmeasured, Pedro 2026-12-03 v6)"
+    kind: annotation
+    url: "https://rest.uniprot.org/uniprotkb/stream?query=(organism_id:<taxon>) AND (encoded_in:mitochondrion)"
+    version: "UniProt (fetched 2026-12-03)"
   next_afdb_yeast_tar:
     path: "{data_root}/data/inputs_cache/afdb_v6/UP000002311_559292_YEAST_v6.tar"
     md5: ce6128f5839d98b3a98bf1e7e0a00dab
@@ -115,6 +122,7 @@ inventory:
         uniprot_full: inv_yeast_uniprot
         string_links: "{yeast_root}/yeast_cell_dev_bundle/pipeline/data/string/4932.protein.links.v12.0.txt.gz"
         af_pdb_interface: next_af_pdb_interface          # B2 guard (part B)
+        encoded_in: next_uniprot_encoded_in_yeast      # genome of origin (mitochondrion -> unmeasured)
       data:
         machines: plugins/yeast/data/assembly/unified/machines.tsv            # PDB list (rev. 2026-12-03)
         paralog_families: plugins/yeast/data/assembly/unified/paralog_families.tsv
