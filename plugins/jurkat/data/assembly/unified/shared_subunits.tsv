@@ -1,0 +1,3 @@
+# unified_v1: subunits that may be shared by Complex Portal complexes under skip_if_used (same biology as yeast LST8).
+gene	reason
+MLST8	subunit of mTORC1 and mTORC2 (human ortholog of yeast LST8)

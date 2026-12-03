@@ -231,3 +231,180 @@ def x5_ingredients(ctx):
 
 x5_ingredients.PREV = ["assembly/ingredients.csv"]
 register("inventory_builder", "yeast.x5_ingredients")(x5_ingredients)
+
+
+# ------------------------------------------------------------------ unified preset (pools: unified; next build 2026-12-03)
+# The same yeast biology on the unified state (wholecell/inventory/assembly/unified.py): per-gene free pool, assemblies
+# with per-gene stoichiometry, every copy edit a ledger row. The engine modules are used for their structure info only
+# (library entries + info JSON, as the legacy steps); copies follow the unified rules.
+def _u_info(st, mod, fn, *args):
+    """the engine module's library info (built by the engine when missing; read from the engine library otherwise)"""
+    _env(st)
+    import importlib
+    m = importlib.import_module(mod)
+    return getattr(m, fn)(*args)
+
+
+def u_preribosomes(st):
+    """pre-ribosome stages as cell-specific curated machines (decision 2026-12-03): subunits = the protein chains of
+    each stage structure (engine preribosomes.build: 90S 5WLC, pre-60S 7R7A / 6YLH / 5T62, pre-40S 6FAI), r-proteins
+    included; copies = the trusted-minimum rule on what is left; run before the 80S machine, which then takes the
+    r-proteins left (no r-protein equivalents taken off the 80S: per-gene balance)"""
+    _env(st)
+    import preribosomes as prb
+    info = prb.build(st.df, log=_log(st))
+    for lid, label, pid, cw in prb.STAGES:
+        sub = {g: float(k) for g, k in info[lid]["sub"].items() if g in st.free}
+        r = st.copies_rule([(g, k, [g]) for g, k in sub.items()], lid)
+        if r["excluded"]:
+            sub = {g: k for g, k in sub.items() if g not in r["excluded"]}
+        n = r["n"]
+        if n < 1:
+            st.ctx.say(f"  {lid}: < 1 copy ({r['why'] or r['limiting']})"); continue
+        st.add(dict(ing_id=lid, kind="machine", label=label, sub=sub, copies=n, struct_src=f"curated:{lid}", pdb=pid,
+                    comp_weights=dict(cw), chain_map="", rule="trusted_min", extra_mass_da=330.0 * info[lid]["n_nt"]),
+               raise_ok={g for g in sub if not st.trusted.get(g)})
+        st.ctx.say(f"  {lid} ({pid}): {n:,.0f} particles; limiting {r['limiting']}; left out {r['excluded']}; capped by "
+                   f"{r['capped_by']}; untrusted raised {r['untrusted']}")
+
+
+def u_er_ribosomes(st):
+    """80S docked on Ssh1 / Sec61 translocons (engine er_ribosomes: library entries ribosome_80S_Ssh1 / _Sec61): n =
+    BOUND_FRACTION x free alpha subunit, all types together <= MAX_ER_FRACTION x 80S; beta subunit optional (its
+    stoichiometry = the share that has one); the 80S copies move into the docked assemblies (ledger release/consume);
+    80S comp_weights: ER / outer nuclear membrane share up to the measured density, as the engine"""
+    _env(st)
+    import er_ribosomes as er
+    import inventory as inv
+    from wc3d import ER_ON_NE
+    info = er.build(dict(zip(st.df.gene, st.df.uniprot)), log=_log(st))
+    R = er.RIBO
+    if R not in st.asm:
+        st.ctx.say("ER ribosomes: no ribosome_80S"); return
+    n_ribo = st.asm[R]["copies"]
+    left = er.MAX_ER_FRACTION * n_ribo
+    want = {lid: er.BOUND_FRACTION * st.free.get(er.TYPES[lid][0], 0.0) for lid in er.TYPES if lid in info}
+    f = min(1.0, left / max(sum(want.values()), 1e-9))
+    shared_g = "SSS1"                                  # gamma subunit of both translocon types: never beyond its free pool
+    f = min(f, st.free.get(shared_g, 0.0) / max(sum(want.values()), 1e-9))
+    n_docked = 0.0
+    for lid in ("ribosome_80S_Ssh1", "ribosome_80S_Sec61"):
+        if lid not in info:
+            continue
+        a, b, c = er.TYPES[lid]
+        n = want[lid] * f
+        if n < 1:
+            continue
+        nb = min(n, st.free.get(c, 0.0))
+        sub = dict(st.asm[R]["sub"])
+        for g, k in ((a, 1.0), (b, 1.0), (c, nb / n)):
+            sub[g] = sub.get(g, 0.0) + k
+        st.transfer([R], [n], dict(ing_id=lid, kind="machine", label=f"80S ribosome on the {a} translocon (ER)", sub=sub,
+                                   copies=n, struct_src=f"curated:{lid}", pdb="2WW9", comp_weights={"ER": 1.0},
+                                   membrane="TM", chain_map="", rule="er_ribosomes", n_tm=int(info[lid]["n_tm"] > 0) * 11),
+                    extra_raise_ok={g for g in (a, b) if not st.trusted.get(g)})
+        n_docked += n
+        st.ctx.say(f"  {lid}: {n:,.0f} copies ({c} on {nb / n:.0%})")
+    area = inv.geometry()["areas_um2"]
+    left_ = st.asm[R]["copies"]
+    near = {"ER": max(0.0, er.ER_RIBO_DENSITY * area["ER"] / 2 - (1 - ER_ON_NE) * n_docked),
+            "nuclear_envelope": max(0.0, er.ER_RIBO_DENSITY * area["nuclear_envelope"] / 2 - ER_ON_NE * n_docked)}
+    cw = {"cytosol": 1.0 - sum(near.values()) / left_, **{k: v / left_ for k, v in near.items()}}
+    st.asm[R]["comp_weights"] = {k: round(v, 4) for k, v in cw.items()}
+    st.ctx.say(f"ER-bound ribosomes: {n_docked:,.0f} ({n_docked / n_ribo:.1%} of {n_ribo:,.0f})")
+
+
+def _by_cpx(st, cpx):
+    for a in st.asm.values():
+        if a.get("cpx") == cpx:
+            return a["ing_id"]
+    return None
+
+
+def u_mitoribosomes(st):
+    """MEMBRANE_FRACTION x min(LSU, SSU) monosomes on the inner membrane (engine mitoribosomes, 9HM0), from the Complex
+    Portal subunit assemblies CPX-1602 / CPX-1603"""
+    _env(st)
+    import mitoribosomes as mr
+    mr.build(dict(zip(st.df.gene, st.df.uniprot)), log=_log(st))
+    L, S = _by_cpx(st, "CPX-1602"), _by_cpx(st, "CPX-1603")
+    if not L or not S:
+        st.ctx.say(f"  mitoribosomes: subunit assemblies not built (LSU {L}, SSU {S}); skipped"); return
+    n = mr.MEMBRANE_FRACTION * min(st.asm[L]["copies"], st.asm[S]["copies"])
+    sub = dict(st.asm[L]["sub"])
+    for g, k in st.asm[S]["sub"].items():
+        sub[g] = sub.get(g, 0.0) + k
+    st.transfer([L, S], [n, n], dict(ing_id=mr.LIB_ID, kind="machine", label="74S mitoribosome on the inner membrane",
+                                     sub=sub, copies=n, struct_src=f"curated:{mr.LIB_ID}", pdb=mr.PDB,
+                                     comp_weights={"mito_IM": 1.0}, membrane="TM", chain_map="", rule="mitoribosomes", n_tm=1))
+    st.ctx.say(f"mitoribosomes: {n:,.0f} membrane-bound 74S")
+
+
+def u_supercomplexes(st):
+    """III2IV2 (6HU9) = min(III2, IV / 2) of the Complex Portal complexes III (CPX-567) and IV (CPX-1721); orientation by
+    the structure hook (a failure leaves them apart)"""
+    _env(st)
+    import gemmi
+    import assemblies as asm
+    import extend_complexes as xc
+    import supercomplexes as sc
+    III, IV = _by_cpx(st, "CPX-567"), _by_cpx(st, "CPX-1721")
+    if not III or not IV:
+        st.ctx.say(f"supercomplexes: complex III or IV not built ({III}, {IV})"); return
+    genes = sorted(set(st.asm[III]["sub"]) | set(st.asm[IV]["sub"]))
+    s = gemmi.read_structure(xc.fetch_assembly(sc.PDB)); s.setup_entities()
+    res, info = asm.build_complex(sc.SC_ID, "III2IV2 supercomplex", sc.PDB, s, genes, dict(zip(st.df.gene, st.df.uniprot)), False, tm=True)
+    if res is None:
+        st.ctx.say(f"supercomplexes: orientation failed {info}"); return
+    n = min(st.asm[III]["copies"], st.asm[IV]["copies"] / 2)
+    sub = dict(st.asm[III]["sub"])
+    for g, k in st.asm[IV]["sub"].items():
+        sub[g] = sub.get(g, 0.0) + 2 * k
+    st.transfer([III, IV], [n, 2 * n], dict(ing_id=sc.SC_ID, kind="complex", label="Respiratory supercomplex III2IV2",
+                                            sub=sub, copies=n, struct_src=f"pdb:{sc.PDB}", pdb=sc.PDB,
+                                            comp_weights={"mito_IM": 1.0}, membrane="TM", chain_map="", rule="supercomplexes"))
+    st.ctx.say(f"supercomplexes: {n:,.0f} III2IV2")
+
+
+def u_arp23(st):
+    """Arp2/3 (8UXW template, engine actin_patches) as a curated machine: trusted-minimum rule on the free pool; skipped
+    when a subunit is already in an assembly (e.g. a Complex Portal Arp2/3 complex)"""
+    _env(st)
+    import actin_patches as ap
+    ap.model(dict(zip(st.df.gene, st.df.uniprot)), log=_log(st))
+    genes = [g for g in ap.ARP23_GENES if g in st.free]
+    used = st.used_genes() & set(genes)
+    if used:
+        st.ctx.say(f"Arp2/3: subunits {sorted(used)} already assembled; not added"); return
+    r = st.copies_rule([(g, 1.0, [g]) for g in genes], ap.ARP23)
+    sub = {g: 1.0 for g in genes if g not in r["excluded"]}
+    if r["n"] < 1:
+        return
+    st.add(dict(ing_id=ap.ARP23, kind="machine", label="Arp2/3 complex", sub=sub, copies=r["n"], struct_src=f"curated:{ap.ARP23}",
+                pdb="8UXW", comp_weights={"cytosol": 1.0}, chain_map=json.dumps({v: k for k, v in ap.ARP23_GENES.items() if k in sub}),
+                rule="trusted_min"), raise_ok={g for g in sub if not st.trusted.get(g)})
+    st.ctx.say(f"Arp2/3 complex: {r['n']:,.0f} copies (limiting {r['limiting']}, left out {r['excluded']})")
+
+
+def u_f_actin(st):
+    """F-actin (cables + patches) reserved from the free ACT1 pool for the pre-placed builders (ledger 'reserve');
+    writes f_actin.json as the legacy step"""
+    _env(st)
+    import actin_patches as ap
+    import cytoskeleton as cs
+    total = st.inv0["ACT1"]
+    free = st.free["ACT1"]
+    want = {"cables": cs.CABLE_FRACTION * total, "patches": ap.PATCH_FRACTION * total}
+    f = min(1.0, free / sum(want.values()))
+    res = {k: v * f for k, v in want.items()}
+    for k, v in res.items():
+        st.reserve("ACT1", v, f"f_actin_{k}", f"F-actin {k}: {v:,.0f} subunits placed by the pre-placed builders", "F_actin")
+    st.write_json(dict(res, total_act1=total), "f_actin.json", indent=1)
+    st.ctx.say(f"F-actin reserved: cables {res['cables']:,.0f}, patches {res['patches']:,.0f} of {total:,.0f} ACT1")
+
+
+for _n, _f in (("yeast_u_preribosomes", u_preribosomes), ("yeast_u_er_ribosomes", u_er_ribosomes),
+               ("yeast_u_mitoribosomes", u_mitoribosomes), ("yeast_u_supercomplexes", u_supercomplexes),
+               ("yeast_u_arp23", u_arp23), ("yeast_u_f_actin", u_f_actin)):
+    register("assembly_step", _n)(_f)
+u_f_actin.outputs = ["f_actin.json"]

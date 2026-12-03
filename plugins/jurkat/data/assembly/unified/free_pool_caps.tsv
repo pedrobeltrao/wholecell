@@ -1,0 +1,5 @@
+# unified_v1 rule A7 (one rule, both cells; same rule as plugins/yeast/data/assembly/unified/free_pool_caps.tsv).
+target	gene_regex	max_frac	reason
+NPC		0.25	scaffold / FG nucleoporins are stable in pores and have no large free pool; surplus = MS/abundance error (yeast review comment 8)
+RIBO80S	^RP[LS]\d+[A-Z]?\d*$	0.0	unassembled r-proteins are degraded within minutes (Sung et al. 2016 eLife 5:e19105; Lam et al. 2007 Curr Biol 17:749)
+CPX-6482	^(CD3[EDG]|CD247)$	0.2	free CD3 chains <= 0.2 x TCR-CD3: unassembled chains are ER-retained and degraded (Jurkat rule v4.b; Klausner / Bonifacino)

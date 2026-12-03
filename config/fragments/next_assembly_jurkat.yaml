@@ -1,0 +1,71 @@
+# Next build (2026-12-03), plan part A: the Jurkat assembly on the unified preset (wholecell/inventory/assembly/unified.py).
+# Config FRAGMENT, not used by any build yet. To try it:
+#     wholecell.config.load("jurkat", overrides=yaml.safe_load(open("config/fragments/next_assembly_jurkat.yaml")))
+# Standalone check on the v10 inputs: scripts/dev/next_assembly_run.py jurkat <out>.
+# Merge notes (with part B / C): the localisation rule sets jurkat.v4 / v7 must run with copies_in_assembly: true (their copy
+# edits v4.b/d/e/g/h and v7.N8 are assembly rules now); pack requests must not round species copies (float table).
+frozen_inputs:
+  next_pdb_resolu:
+    path: "{data_root}/data/inputs_cache/pdb_resolu_2026-12-03/resolu.idx"
+    md5: f90d67eb6a7cf43995a44575564b2284
+    why: "wwPDB entry resolutions (best-resolution rule of the PDB assembly selection, B2)"
+    kind: structure
+    url: "https://files.wwpdb.org/pub/pdb/derived_data/index/resolu.idx"
+    version: "wwPDB 2026-11-27 (fetched 2026-12-03)"
+  next_uniprot_features_human:
+    path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_human_features.tsv.gz"
+    md5: 71505419a83cf5c87e801babba5c31fd
+    why: "UniProt signal peptides (compartment class check, A8)"
+    kind: annotation
+    url: "https://rest.uniprot.org/uniprotkb/stream (organism 9606, reviewed; fields in hdr_human.txt)"
+    version: "UniProt 2026_04 (fetched 2026-12-03)"
+inventory:
+  adapters:
+    assembly: assembly_unified
+  ingredients: assembly.unified
+  params:
+    assembly_unified:
+      preset: unified_v1
+      overrides:
+        secms: {source_id: jurkat_final}
+        complex_portal: {ing_id: cpx, structure: {source: sifts_index}}
+        homo_oligomers: {state_source: pdb_consensus}
+        compartment_check:
+          keep: [SKP1-FBXL12, ASB9-ELOC, WSB1-ELOC, RTKN-RHOC, RTKN-CDC42, UQCC1-UQCC2, BCL2L2-BMF, BCL2A1-BCL2L11,
+                 BCL2A1-PMAIP1, PRELID3B-TRIAP1, CIBAR1-CBY1]    # = rules_v4.yaml keep_het (curated, v4.h)
+      pdb_entity_cache: "{data_root}/data/inputs_cache/pdb_entity_uniprot_human_2026-12-03.json"
+      workers: 8
+      inputs:
+        protein_table: build:inventory/v0/inventory_v0.tsv
+        copies_table: build:inventory/copies/copies.tsv
+        complex_portal: inv_complex_portal
+        sifts: inv_sifts
+        pdb_assemblies: inv_pdb_assemblies
+        pdb_resolution: next_pdb_resolu
+        uniprot_features: next_uniprot_features_human
+        uniprot_reviewed: inv_uniprot_reviewed
+        uniprot_full: inv_uniprot_full
+        string_links: inv_string_links
+        afdb_heterodimers: inv_afdb_heterodimer_table
+        afdb_homodimers: inv_afdb_homodimer_table
+        afdb_heterodimers_models: lib_afdb_complex_models
+        afdb_homodimers_models: lib_afdb_complex_models
+        # B2 guard (structures agent); TODO: declare as a frozen input with md5 once it exists
+        af_pdb_interface: "{data_root}/data/derived/next_build_2026-12-03/structures/af_pdb_interface.tsv"
+      data:
+        curated_machines: plugins/jurkat/data/assembly/unified/curated_machines.tsv
+        curated_machine_subunits: plugins/jurkat/data/assembly/unified/curated_machine_subunits.tsv
+        free_pool_caps: plugins/jurkat/data/assembly/unified/free_pool_caps.tsv
+        free_pool_cap_exceptions: plugins/jurkat/data/assembly/unified/free_pool_cap_exceptions.tsv
+        under_detected: plugins/jurkat/data/assembly/unified/under_detected.tsv
+        shared_subunits: plugins/jurkat/data/assembly/unified/shared_subunits.tsv
+        histone_classes: plugins/jurkat/data/assembly/unified/histone_classes.tsv
+        nucleosome_count_json: inv_chromatin_v8_json
+        homo_oligomer_exclude_regex: '^(ACT[BG]1|ACTA[12]|ACTC1|TUB[AB]\w*|SPT[AB]\w*|LMN[AB]\w*|VIM|KRT\d+\w*|SEPTIN\d+|NEFL|DES)$'
+        apex_check_exclude:
+          - uniprot: P10809
+            gene: HSPD1
+            share_source_id: fossati2021_jurkat
+            reason: "HSP60 heptamer dissociates on the column in the lab 2026 runs; Fossati 2021 apex 480 kDa = heptamer (as config/cells/jurkat.yaml)"
+    jurkat.v4: {copies_in_assembly: true}
+    jurkat.v7: {copies_in_assembly: true}

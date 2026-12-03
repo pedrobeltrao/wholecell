@@ -1,0 +1,6 @@
+# unified_v1 rule A7 (one rule, both cells; DECISION 2026-12-03): the free pool of a subunit of `target` is capped at max_frac x
+# its copies assembled in the target; the surplus is not packed (ledger 'drop', rule free_pool_cap:<target>). Exceptions with
+# their evidence: free_pool_cap_exceptions.tsv; shared subunits (shared_subunits.tsv) are never capped.
+target	gene_regex	max_frac	reason
+NPC		0.25	scaffold / FG nucleoporins are stable in pores and have no large free pool; surplus = MS/abundance error (yeast review comment 8: free pool <= 0.25 x pores)
+ribosome_80S	^RP[LS]\d+[A-Z]?\d*$	0.0	unassembled r-proteins are degraded within minutes (Sung et al. 2016 eLife 5:e19105; Lam et al. 2007 Curr Biol 17:749): the free r-protein pool above the ribosome count is MS noise
