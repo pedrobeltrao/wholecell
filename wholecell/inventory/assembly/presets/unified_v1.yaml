@@ -21,6 +21,8 @@ compartment_check:               # A8: one class check for every assembly (machi
   classes: {mito: [mitochondrion, mito_matrix, mito_IMS],
             cyto: [cytosol, nucleus, nucleoplasm, nucleolus, cytoskeleton, unassigned, plasma_membrane]}
   min_share: 0.5                 # class = the one holding > 0.5 of a soluble subunit's weights (Jurkat v4.h rule)
+  min_class_mass_frac: 0.2       # two incompatible classes reject an assembly when each holds >= 0.2 of its classified
+                                 # subunit mass or >= half of its classified subunit types (pairs: subunit by subunit)
   signal_peptide: lumen          # soluble subunits with a UniProt signal peptide; transmembrane subunits not checked
   incompatible: [[lumen, cyto], [lumen, mito], [mito, cyto]]
   keep: []                       # cell data: pairs / assembly ids exempted (evidence in the cell config)

@@ -336,7 +336,8 @@ def _unknown(inputs, data, known_in, known_data):
 
 
 UNIFIED_OUTS = ["ingredients.csv", "assemblies.tsv", "ledger.tsv", "gene_balance.tsv", "copies_rule.tsv", "gate.json",
-                "complexes_tried.csv", "oligomers.csv", "heterodimers.csv", "oligo_map.json", "assembly_steps.json"]
+                "complexes_tried.csv", "oligomers.csv", "heterodimers.csv", "oligo_map.json", "assembly_steps.json",
+                "inventory_v0_complexed.tsv"]
 
 
 def outputs_unified(cfg) -> list[str]:

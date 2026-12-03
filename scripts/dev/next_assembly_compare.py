@@ -144,12 +144,25 @@ def main(cell, run, out):
                     variant = any(a not in s and len(rest & s) >= 0.6 * len(rest) and c != asm for c, n, s in sets)
                 rows.append(dict(step=r.step, assembly=asm, outlier=g, how=how, cp_variant_without=variant,
                                  detail=r.outlier_detail, limiting=r.limiting, copies=r.copies, median=r.median_trusted))
+    # baseline: the same test for the subunits that are NOT outliers in the assemblies with an outlier
+    base = []
+    for asm in {x["assembly"] for x in rows}:
+        mem = next((s for c, n, s in sets if c == asm), None)
+        if mem is None:
+            continue
+        outl = {acc_of.get(x["outlier"]) for x in rows if x["assembly"] == asm}
+        for a in mem - outl:
+            rest = mem - {a}
+            base.append(any(a not in s and len(rest & s) >= 0.6 * len(rest) and c != asm for c, n, s in sets))
     Ot = pd.DataFrame(rows)
     Ot.to_csv(f"{out}/{cell}_outliers.tsv", sep="\t", index=False)
     if len(Ot):
         summ["outliers"] = dict(n=len(Ot), left_out=int((Ot.how == "left out").sum()), capped=int((Ot.how == "capped").sum()),
                                 with_cp_variant_without=int(Ot.cp_variant_without.fillna(False).sum()),
-                                evaluable=int(Ot.cp_variant_without.notna().sum()))
+                                evaluable=int(Ot.cp_variant_without.notna().sum()),
+                                baseline_non_outliers=dict(n=len(base), with_cp_variant_without=int(sum(base))),
+                                left_out_with_variant=int(Ot[Ot.how == "left out"].cp_variant_without.fillna(False).sum()),
+                                capped_with_variant=int(Ot[Ot.how == "capped"].cp_variant_without.fillna(False).sum()))
     json.dump(summ, open(f"{out}/{cell}_summary.json", "w"), indent=1, default=str)
     print(json.dumps({k: v for k, v in summ.items() if k not in ("top_raise_drop_genes",)}, indent=1, default=str))
     print(K.to_string())

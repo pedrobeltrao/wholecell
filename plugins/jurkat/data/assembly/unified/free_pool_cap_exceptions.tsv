@@ -2,3 +2,5 @@
 gene	reason
 SEC13	COPII outer coat (SEC13-SEC31) and GATOR2; most SEC13 is not in pores
 SEH1L	GATOR2 (mTORC1 regulation); pool outside pores
+RPS27A	ubiquitin-eS31 fusion precursor: the measured protein includes ubiquitin peptides; the free pool is ubiquitin, not free r-protein
+UBA52	ubiquitin-eL40 fusion precursor: the measured protein includes ubiquitin peptides; the free pool is ubiquitin, not free r-protein

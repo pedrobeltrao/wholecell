@@ -13,6 +13,19 @@ frozen_inputs:
     kind: annotation
     url: "https://rest.uniprot.org/uniprotkb/stream (organism 559292, reviewed; fields in hdr_yeast.txt)"
     version: "UniProt 2026_04 (fetched 2026-12-03)"
+  next_pdb_resolu:
+    path: "{data_root}/data/inputs_cache/pdb_resolu_2026-12-03/resolu.idx"
+    md5: f90d67eb6a7cf43995a44575564b2284
+    why: "wwPDB entry resolutions (best-resolution rule of the PDB assembly selection, B2)"
+    kind: structure
+    url: "https://files.wwpdb.org/pub/pdb/derived_data/index/resolu.idx"
+    version: "wwPDB 2026-11-27 (fetched 2026-12-03)"
+  next_yeast_pdb_extra:
+    path: "{data_root}/data/inputs_cache/yeast_pdb_assemblies_2026-12-03/assemblies"
+    why: "RCSB assembly1 files the unified PDB rule checks for yeast that the X5 cache (yeast_pdb_cache) lacks (md5 per file: ../md5.txt)"
+    kind: structure
+    url: "https://files.rcsb.org/download/<ID>-assembly1.cif.gz"
+    version: "fetched 2026-12-03 (scripts/dev/pdb_assembly_fetch.py)"
   next_sifts:
     path: "{data_root}/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz"
     md5: e57ffdf1c227c8d4d194c7e78d5167b0
@@ -32,7 +45,10 @@ inventory:
         steps: [machines_geometry, yeast_barrel_monomers, yeast_u_preribosomes, machines, complex_portal, free_pool_cap,
                 yeast_u_er_ribosomes, yeast_u_mitoribosomes, yeast_u_supercomplexes, yeast_u_arp23, yeast_u_f_actin,
                 homo_oligomers, heterodimers]
-        complex_portal: {structure: {source: rcsb, builder: yeast_structures}}
+        # one PDB index for both cells (SIFTS + local assembly1 files + wwPDB resolutions); the X5 RCSB cache only answered
+        # the queries X5 made (2026-12-03: 3,784 of 5,717 accessions missing) -> yeast assembly files the rule checks
+        # are fetched into inputs_cache (scripts/dev/pdb_assembly_fetch.py)
+        complex_portal: {structure: {source: sifts_index, builder: yeast_structures}}
         homo_oligomers: {state_source: uniprot_oligomer_n, builder: yeast_structures}
         heterodimers: {builder: yeast_structures, evidence: {string_id: {column: "Gene Names (ordered locus)", prefix: "4932."}}}
       engine:                            # = assembly_steps.engine of config/cells/yeast.yaml (the build's engine/ layout)
@@ -51,8 +67,10 @@ inventory:
         intact_pairs: yeast_pipeline_data/intact_pairs.tsv
         paralog_pairs: yeast_pipeline_data/alliance_yeast_paralog_pairs.csv
         proteome_fasta: yeast_pipeline_data/uniprot/UP000002311.fasta
-        rcsb_cache: yeast_x5_work_seed/rcsb_cache.json
+        rcsb_cache: yeast_x5_work_seed/rcsb_cache.json   # homo-oligomer states (homo:<acc>:<n>) only
         pdb_assemblies: yeast_pdb_cache
+        pdb_assemblies_extra: next_yeast_pdb_extra
+        pdb_resolution: next_pdb_resolu
         afdb_heterodimers: yeast_afdb_dimers/heterodimers/candidates.csv
         afdb_homodimers: yeast_afdb_dimers/homodimers/candidates.csv
         afdb_heterodimers_models: yeast_afdb_dimers/heterodimers

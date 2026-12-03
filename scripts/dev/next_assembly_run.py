@@ -40,7 +40,9 @@ def main(cell, out, extra=None):
     p = copy.deepcopy(cfg["inventory"]["params"]["assembly_unified"])
     if extra:                                                   # sensitivity runs: preset overrides as JSON
         from wholecell.config import _merge
-        p["overrides"] = _merge(p.get("overrides") or {}, json.loads(extra))
+        ex = json.loads(extra)
+        p["data"].update(ex.pop("_data", {}))                  # cell data replaced (e.g. a curated table variant)
+        p["overrides"] = _merge(p.get("overrides") or {}, ex)
     if os.path.exists(os.path.join(out, "inventory", "assembly")):
         shutil.rmtree(os.path.join(out, "inventory", "assembly"))
     if cell == "jurkat":
@@ -49,15 +51,11 @@ def main(cell, out, extra=None):
     else:
         link_inputs(V9, out, ["inventory/yeast/protein_table.parquet", "inventory/copies/copies.tsv", "inventory/secms"])
         p["engine"] = yeast_engine(out, lib=YEAST_LIB_FILES)
-        ext = os.path.join(os.path.dirname(V9.split("/data/derived/")[0] + "/"), "data", "inputs_cache", "yeast_rcsb_2026-12-03")
-        if os.path.exists(os.path.join(ext, "rcsb_cache.json")):          # extended RCSB cache (scripts/dev/yeast_rcsb_extend.py)
-            p["inputs"]["rcsb_cache"] = os.path.join(ext, "rcsb_cache.json")
-            p["inputs"]["pdb_assemblies_extra"] = os.path.join(ext, "assemblies")
-            shutil.copy2(os.path.join(ext, "rcsb_cache.json"), os.path.join(p["engine"]["work"], "rcsb_cache.json"))
-            for f in os.listdir(os.path.join(ext, "assemblies")):
-                dst = os.path.join(p["engine"]["pdb"], f)
-                if not os.path.lexists(dst):
-                    os.symlink(os.path.join(ext, "assemblies", f), dst)
+        ext = os.path.join(V9.split("/data/derived/")[0], "data", "inputs_cache", "yeast_pdb_assemblies_2026-12-03", "assemblies")
+        for f in os.listdir(ext):                       # the engine (structure hook) reads assembly files from its pdb dir
+            dst = os.path.join(p["engine"]["pdb"], f)
+            if not os.path.lexists(dst):
+                os.symlink(os.path.join(ext, f), dst)
         plugins = ["plugins.yeast"]
     t0 = time.time()
     import importlib

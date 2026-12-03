@@ -207,7 +207,16 @@ class UnifiedState(IngredientState):
             return None
         bad = {frozenset(p) for p in cc["incompatible"]}
         cls = {g: self.comp_class(g) for g in gs}
-        seen = sorted({c for c in cls.values() if c})
+        # a class counts when it holds >= min_class_mass_frac of the classified subunit mass or >= half of the classified
+        # subunit types (so a pair is checked subunit by subunit, while one mis-localised subunit of a large complex is not
+        # enough to reject it)
+        cm = collections.Counter(); ct = collections.Counter()
+        for g, c in cls.items():
+            if c:
+                cm[c] += self.mass.get(g, 0.0); ct[c] += 1
+        tm, tt = _lsum(cm.values()) or 1.0, sum(ct.values()) or 1
+        f = float(cc.get("min_class_mass_frac", 0.2))
+        seen = sorted(c for c in cm if cm[c] / tm >= f or ct[c] / tt >= 0.5)
         for i, a in enumerate(seen):
             for b in seen[i + 1:]:
                 if frozenset((a, b)) in bad:
@@ -345,12 +354,20 @@ class SiftsPdbIndex:
     entries with a local assembly1 file, wwPDB resolu.idx for the resolution, and per entry the assembly file's
     _pdbx_chain_remapping (assembly entity -> original author chain) -> UniProt. Ids lower case, as the local files."""
 
-    def __init__(self, sifts, assemblies, resolu, cache_path=None):
-        self.dir = assemblies
-        local = {f.split("-")[0].lower() for f in os.listdir(assemblies) if f.endswith("-assembly1.cif.gz")}
+    def __init__(self, sifts, assemblies, resolu, cache_path=None, accs=None, universe="local"):
+        dirs = [assemblies] if isinstance(assemblies, str) else list(assemblies)
+        self.files = {}
+        for d in dirs:
+            for f in sorted(os.listdir(d)):
+                if f.endswith("-assembly1.cif.gz"):
+                    self.files.setdefault(f.split("-")[0].lower(), os.path.join(d, f))
         S = pd.read_csv(sifts, sep="\t", comment="#", usecols=["PDB", "CHAIN", "SP_PRIMARY"], dtype=str)
         S["PDB"] = S.PDB.str.lower()
-        S = S[S.PDB.isin(local)].drop_duplicates()
+        if accs is not None:                           # entries holding a protein of this cell (all their chains kept)
+            S = S[S.PDB.isin(set(S.PDB[S.SP_PRIMARY.isin(accs)]))]
+        if universe == "local":
+            S = S[S.PDB.isin(set(self.files))]
+        S = S.drop_duplicates()
         self.by_acc = S.groupby("SP_PRIMARY").PDB.agg(lambda s: sorted(set(s))).to_dict()
         self.up = S.groupby("PDB").SP_PRIMARY.agg(lambda s: sorted(set(s))).to_dict()
         self.chain = {}
@@ -372,9 +389,10 @@ class SiftsPdbIndex:
         return {i: (dict(uniprot=self.up[i], res=self.res.get(i, 99.0) or 99.0) if i in self.up else None) for i in ids}
 
     def entity_uniprot(self, pid):
+        pid = pid.lower()
         if pid not in self.ent:
             import gemmi
-            b = gemmi.cif.read(os.path.join(self.dir, f"{pid}-assembly1.cif.gz")).sole_block()
+            b = gemmi.cif.read(self.files[pid.lower()]).sole_block()
             m = {}
             for e, oa in b.find("_pdbx_chain_remapping.", ["entity_id", "orig_auth_asym_id"]):
                 m.setdefault(e, set()).update(self.chain.get((pid, oa), ()))
@@ -409,8 +427,9 @@ def pdb_index(st):
         if so["source"] == "rcsb":
             st._rcsb = RcsbCache(st.frozen("rcsb_cache"))
         else:
-            st._rcsb = SiftsPdbIndex(st.frozen("sifts"), st.frozen("pdb_assemblies"), st.frozen("pdb_resolution"),
-                                     cache_path=st.params.get("pdb_entity_cache"))
+            dirs = [st.frozen("pdb_assemblies")] + ([st.frozen("pdb_assemblies_extra")] if st.inputs.get("pdb_assemblies_extra") else [])
+            st._rcsb = SiftsPdbIndex(st.frozen("sifts"), dirs, st.frozen("pdb_resolution"),
+                                     cache_path=st.params.get("pdb_entity_cache"), accs=set(st.acc.values()))
     return st._rcsb
 
 
@@ -428,8 +447,8 @@ def _local_assembly(st, pid):
 def _coverage(fn, sub, acc_of, mass, ent_acc):
     """yeast extend_complexes.coverage (ingredient_steps._assembly_coverage) + the chain -> gene map of the subunits"""
     import gemmi
+    st = gemmi.read_structure(fn); st.setup_entities()      # as the yeast code (the structure hooks get this object)
     b = gemmi.cif.read(fn).sole_block()
-    st = gemmi.make_structure_from_block(b); st.setup_entities()
     present, obs, chain_map = {}, {}, {}
     gene_of = {acc_of[g]: g for g in sub}
     nres = 0
@@ -456,7 +475,7 @@ def _coverage(fn, sub, acc_of, mass, ent_acc):
     return cov, res, nres, st, pdb_sub, chain_map
 
 
-def best_assembly(st, sub, acc_of, so, log, prefer=None, diag=None):
+def best_assembly(st, sub, acc_of, so, log, prefer=None, diag=None, all_passing=False):
     """the yeast selection rule (ingredient_steps._best_assembly) on the cell's PDB index; returns (pid, res, residue
     coverage, structure, pdb_sub {gene: chains}, chain_map) or None"""
     R = pdb_index(st)
@@ -497,6 +516,7 @@ def best_assembly(st, sub, acc_of, so, log, prefer=None, diag=None):
                          for e in cand] or [0.0])
         diag.update(n_candidates=len(cand), n_mass_ok=n_mass, n_residue_prefilter_ok=len(scored),
                     best_entry_mass_cov=round(best_mass, 3), checked=[])
+    passing = []
     for res, pid in order:
         fn = _local_assembly(st, pid)
         if not fn:
@@ -514,8 +534,10 @@ def best_assembly(st, sub, acc_of, so, log, prefer=None, diag=None):
         if present >= so["min_coverage"] and cov >= so["min_residue_coverage"] and nres < so["max_residues"]:
             if res is None:
                 res = (R.entry_info([pid]).get(pid) or {}).get("res")
-            return pid, res, cov, s, psub, cmap
-    return None
+            if not all_passing:
+                return pid, res, cov, s, psub, cmap
+            passing.append((pid, res, cov, s, psub, cmap))
+    return passing if all_passing else None
 
 
 # ------------------------------------------------------------------------------------------------ AFDB tables
@@ -726,6 +748,14 @@ def _cp_rows(st, cp):
     return rows
 
 
+def _safe(fn, *a):
+    """a structure hook call; an exception (e.g. an entry without usable beads) counts as a failed build"""
+    try:
+        return fn(*a)
+    except Exception as ex:                                   # noqa: BLE001
+        return None, {"fail": f"structure hook error: {type(ex).__name__}: {ex}"[:200]}
+
+
 def _ing_id(cpx, name):
     return cpx.replace("-", "_") + "_" + re.sub(r"\W+", "_", name)[:32]
 
@@ -815,7 +845,21 @@ def complex_portal(st):
         tm = any(st.ntm.get(g, 0) > 0 for g in psub)
         nnt, info = 0, {}
         if builder is not None and kind == "complex" and (tm and o["require_orientable_tm"] or r["rna"]):
-            built, info = builder.complex(ing_id, r["name"], pid, s_obj, psub, acc_of, r["rna"], tm and o["require_orientable_tm"])
+            built, info = _safe(builder.complex, ing_id, r["name"], pid.upper(), s_obj, psub, acc_of, r["rna"], tm and o["require_orientable_tm"])
+            if built is None and tm:                    # unorientable: the next entry passing the selection rule
+                alts = best_assembly(st, sub, acc_c, so, log, prefer=prefer.get(r["cpx"]), all_passing=True)
+                for pid2, res2, cov2, s2, psub2, cmap2 in alts:
+                    if pid2 == pid:
+                        continue
+                    b2, info2 = _safe(builder.complex, ing_id, r["name"], pid2.upper(), s2, psub2, acc_of, r["rna"], True)
+                    if b2 is not None:
+                        psub2 = {g: k for g, k in psub2.items() if g not in cr["excluded"]}
+                        cr2 = st.copies_rule(units(psub2), r["cpx"])
+                        if cr2["n"] >= float(o["min_copies"]):
+                            built, info, pid, res, cov, psub, n = b2, info2, pid2, res2, cov2, psub2, cr2["n"]
+                            cmap = {c: g for c, g in cmap2.items() if g in psub}
+                            struct = f"pdb:{pid}"; rec.update(struct_src=struct, pdb=pid, coverage=cov)
+                            break
             if built is None:
                 rec["outcome"] = f"membrane orientation failed ({info.get('fail')})"; tried.append(rec); continue
             nnt = built[1]
@@ -962,7 +1006,7 @@ def _pdb_consensus_states(st, genes):
 def _uniprot_states(st, genes):
     """yeast rule (ingredient_steps.pdb_homo_oligomers): data.homo_oligomer_audit first, else UniProt oligomer_n > 1 with
     the RCSB best-resolution single-entity entry of n instances; data.legacy_oligomers keep their library entry"""
-    R = st.rcsb()
+    R = RcsbCache(st.frozen("rcsb_cache")) if st.inputs.get("rcsb_cache") else None
     audit = {}
     if st.data.get("homo_oligomer_audit"):
         A = read_curated(st.data["homo_oligomer_audit"])
@@ -979,9 +1023,10 @@ def _uniprot_states(st, genes):
         elif int(olig.get(g, 1)) > 1:
             n = int(olig[g])
             try:
-                pid = R.get(f"homo:{st.acc[g]}:{n}")
+                pid = R.get(f"homo:{st.acc[g]}:{n}") if R is not None else None
             except KeyError:                             # not queried when the frozen cache was made
                 pid = None
+                st.homo_cache_miss = getattr(st, "homo_cache_miss", 0) + 1
             if pid:
                 out[g] = (n, pid, "UniProt subunit + RCSB")
             elif n == 2:
@@ -1219,7 +1264,7 @@ def ingredient_table(st):
     for a in st.asm.values():
         gs = list(a["sub"])
         rows.append(dict(ing_id=a["ing_id"], label=a.get("label", ""), kind=a["kind"], genes=";".join(gs),
-                         stoich=";".join(f"{a['sub'][g]:.6g}" for g in gs), n_subunit_types=len(gs),
+                         stoich=";".join(f"{a['sub'][g]:.12g}" for g in gs), n_subunit_types=len(gs),
                          copies_per_cell=a["copies"], comp_weights=json.dumps(a["comp_weights"]), mass_da=a["mass_da"],
                          pdb=a.get("pdb", "") or "", membrane=a.get("membrane", "") or "", oligomer_n=1, uniprot="",
                          n_tm=int(a.get("n_tm", 0)), struct_src=a["struct_src"], chain_map=a.get("chain_map", "") or "",
@@ -1265,6 +1310,13 @@ def finish(st):
     A = I[I.kind != "monomer"].copy()
     st.write_tsv(A, "assemblies.tsv")
     st.write_json({k: list(v) for k, v in st.oligo_map.items()}, "oligo_map.json", indent=0)
+    # per-gene table in the layout of the inventory pools' inventory_v0_complexed.tsv (read by the Jurkat rule sets)
+    C = pd.DataFrame(dict(gene=B.gene, uniprot=[st.acc.get(g, "") for g in B.gene], mass_da=B.mass_da, copies=B.inventory,
+                          compartments=[";".join(f"{k}:{v:.4g}" for k, v in st.w.get(g, {}).items()) for g in B.gene],
+                          transmembrane=[st.ntm.get(g, 0) > 0 for g in B.gene],
+                          mass_pg=B.inventory * B.mass_da / AV * 1e12, copies_in_complexes=B.in_assemblies,
+                          frac_in_complexes=(B.in_assemblies / B.inventory.replace(0, np.nan)).round(3)))
+    st.write_tsv(C, "inventory_v0_complexed.tsv")
     inv_pg = float((B.inventory * B.mass_da).sum() / AV * 1e12)
     tot = dict(inventory_pg=inv_pg, assemblies_pg=float((A.copies_per_cell * A.mass_da).sum() / AV * 1e12),
                free_pg=float((B.free * B.mass_da).sum() / AV * 1e12),

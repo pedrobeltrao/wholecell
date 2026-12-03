@@ -32,28 +32,37 @@ SIFTS = "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/s
 LOG = []
 
 
+class Failed(RuntimeError):
+    pass
+
+
 def post(url, **kw):
-    for i in range(4):
+    """POST with retries; 204 (search: no hit) is an answer; a request that keeps failing raises (never stored)"""
+    for i in range(8):
         try:
             r = requests.post(url, timeout=120, **kw)
-            if r.status_code == 200:
+            if r.status_code in (200, 204):
                 return r
+            if r.status_code == 429:
+                time.sleep(5 * (i + 1)); continue
         except requests.RequestException:
             pass
         time.sleep(2 * (i + 1))
-    return None
+    raise Failed(f"POST {url} failed")
 
 
 def get(url):
-    for i in range(4):
+    for i in range(8):
         try:
             r = requests.get(url, timeout=120)
             if r.status_code in (200, 404):
                 return r
+            if r.status_code == 429:
+                time.sleep(5 * (i + 1)); continue
         except requests.RequestException:
             pass
         time.sleep(2 * (i + 1))
-    return None
+    raise Failed(f"GET {url} failed")
 
 
 def main(out):
@@ -84,14 +93,22 @@ def main(out):
     accs = sorted({g2a[g] for s in rows for g in s} | set(df.uniprot[df.copies_per_cell >= 20]))
     miss = [a for a in accs if f"acc:{a}" not in C]
     print(f"acc: {len(miss)} of {len(accs)} missing", flush=True)
-    for a in miss:
+    def one(a):
         q = {"query": {"type": "terminal", "service": "text", "parameters": {
             "attribute": "rcsb_polymer_entity_container_identifiers.reference_sequence_identifiers.database_accession",
             "operator": "exact_match", "value": a}}, "return_type": "entry",
             "request_options": {"paginate": {"start": 0, "rows": 1000}}}
         r = post("https://search.rcsb.org/rcsbsearch/v2/query", json=q)
-        C[f"acc:{a}"] = [x["identifier"] for x in r.json().get("result_set", [])] if (r is not None and r.text) else []
-        LOG.append(("acc", a, len(C[f"acc:{a}"])))
+        return a, ([x["identifier"] for x in r.json().get("result_set", [])] if (r.status_code == 200 and r.text) else [])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(3) as ex:
+        for i, (a, ids) in enumerate(ex.map(one, miss)):
+            C[f"acc:{a}"] = ids
+            LOG.append(("acc", a, len(ids)))
+            if i % 500 == 0:
+                print(f"  acc {i}/{len(miss)}", flush=True)
+    json.dump(C, open(cpath, "w"))
+    print("acc done", flush=True)
 
     def entry_info(ids):
         need = [i for i in ids if f"entry:{i}" not in C]
@@ -139,6 +156,19 @@ def main(out):
     # 2. per Complex Portal row: the candidate entries (top 40 by subunit mass), their info, and the best 4 by resolution
     #    passing the coverage pre-filter (what best_assembly reads): ent: + assembly file
     n_rows = 0
+    todo = set()
+    # entry info for every row's candidates first (batched)
+    allc = set()
+    for sub in rows:
+        hits = collections.Counter()
+        for g, s_ in sub.items():
+            for e in C.get(f"acc:{g2a[g]}", []):
+                hits[e] += mass[g] * s_
+        allc |= {e for e, _ in hits.most_common(40)}
+    need = sorted(e for e in allc if f"entry:{e}" not in C)
+    with ThreadPoolExecutor(3) as ex:
+        list(ex.map(lambda k: entry_info(need[k:k + 50]), range(0, len(need), 50)))
+    print(f"entry info: {len(need)} fetched", flush=True)
     for sub in rows:
         hits = collections.Counter()
         for g, s in sub.items():
@@ -153,10 +183,12 @@ def main(out):
         scored = [(r_, e) for r_, e in scored if e.upper() not in span_pdb or
                   sum(mass[g] * min(1.0, spans.get((e.upper(), g2a[g]), 0.0) / (mass[g] / 110.0)) for g in sub) / tm >= 0.6][:4]
         for _, pid in scored:
-            entity_uniprot(pid); fetch(pid)
+            todo.add(pid)
         n_rows += 1
-        if n_rows % 100 == 0:
-            json.dump(C, open(cpath, "w")); print(f"  {n_rows}/{len(rows)} rows", flush=True)
+    print(f"rows: {len(todo)} entries to check (ent + assembly file)", flush=True)
+    with ThreadPoolExecutor(3) as ex:
+        list(ex.map(lambda pid: (entity_uniprot(pid), fetch(pid)), sorted(todo)))
+    json.dump(C, open(cpath, "w"))
     # 3. homo-oligomer states (UniProt n > 1, copies >= 20): homo:<acc>:<n> (engine homo_assembly) + its file
     for r in df[(df.copies_per_cell >= 20) & (df.oligomer_n > 1)].itertuples():
         key = f"homo:{r.uniprot}:{int(r.oligomer_n)}"
