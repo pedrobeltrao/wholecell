@@ -885,7 +885,6 @@ validate:
       holdout_genes: val_loc_holdout_genes
       fit_genes: val_loc_fit_genes
     holdout_exclude: [CD3E, CD3D]    # DECISION Pedro 2026-11-10: rule R4b was motivated by their held-out disagreement
-    clean_sets: [opencell, hpa_jurkat_holdout_half]
     families: [H2A, H2B, H3, H4]     # pack-table gene tokens expanded to inventory members (copies-weighted)
     family_regex: '^{f}(C|-)\d'
     fractionation_source_tag: itzhak
@@ -976,7 +975,7 @@ validate:
       anymem: "supports any membrane compartment"
     leakage_notes:
       - "HPA consensus locations pool all imaged lines incl. JURKAT and the inventory used them: HPA-JURKAT agreement is partly circular."
-      - "OpenCell was never used by the inventory. Clean hold-outs: opencell and hpa_jurkat_holdout_half."
+      - "Common preset: OpenCell is cross-assay, but its evaluation reuses aggregate OpenCell and HPA-JURKAT imaging-background calibration evidence; the frozen HPA-JURKAT gene half is excluded from category-ratio calibration but shares aggregate background calibration."
       - "CD3E and CD3D are excluded from every hold-out set (rule R4b, DECISION Pedro 2026-11-10)."
   ribosome_nn:
     em_input: val_ribo_em
@@ -1531,9 +1530,9 @@ frozen_inputs:
     redistributable: yes
   val_hpa_subcellular: {path: "{data_root}/data/reference/hpa_subcellular/subcellular_location.tsv", md5: 9020670544e3ca4c473a995fdc0040ca, origin: "HPA v25 subcellular_location.tsv (downloaded 2026-11-08)", why: "loc_compare HPA consensus reference", licence: "CC BY-SA 4.0"}
   val_uniprot_human: {path: "{data_root}/data/reference/uniprot_human_full.tsv.gz", md5: 5dcff1915004d4042433cddaa1bfdd7a, origin: "UniProt human reviewed, 2026-11-07", why: "loc_compare UniProt/GO-CC reference", licence: "CC BY 4.0"}
-  val_opencell: {path: "{data_root}/data/reference/opencell/opencell-localization-annotations.csv", md5: 765336ce4025b71f162576abdd3cfa72, origin: "OpenCell localisation annotations, 2026-11-09", why: "loc_compare held-out reference (never used by the inventory)"}
+  val_opencell: {path: "{data_root}/data/reference/opencell/opencell-localization-annotations.csv", md5: 765336ce4025b71f162576abdd3cfa72, origin: "OpenCell localisation annotations, 2026-11-09", why: "common loc_compare preset: cross-assay reference; aggregate imaging-background calibration reuses OpenCell and HPA-JURKAT evidence"}
   val_hpa_celllines: {path: "{data_root}/data/derived/validation/hpa_celllines.tsv", md5: fe63de27fca9b49a7e53fb6afc399ab5, origin: "legacy loc_compare.py celllines step on the HPA XML cache (2026-11-09)", why: "per-cell-line HPA annotations (HPA-JURKAT reference); the fetch/celllines steps are not ported"}
-  val_loc_holdout_genes: {path: "{data_root}/data/derived/validation/jurkat_holdout_genes.txt", md5: 6cd039d32bec1987f8ee3b46d68244fd, origin: "numpy default_rng(20261110) split of the HPA-JURKAT genes (2026-11-10)", why: "frozen clean hold-out half"}
+  val_loc_holdout_genes: {path: "{data_root}/data/derived/validation/jurkat_holdout_genes.txt", md5: 6cd039d32bec1987f8ee3b46d68244fd, origin: "numpy default_rng(20261110) split of the HPA-JURKAT genes (2026-11-10)", why: "common preset: frozen gene-disjoint half; excluded from category-ratio calibration, with aggregate imaging-background calibration shared"}
   val_loc_fit_genes: {path: "{data_root}/data/derived/validation/jurkat_fit_genes.txt", md5: 264c552119865f8a7ee4a25d18f6f6b7, origin: "same split, other half", why: "fit half (not a hold-out)"}
   val_ribo_em: {path: "{data_root}/data/derived/ribo_seg_instances.parquet", md5: ec43d48f4b8e23002fb1086884d9112b, origin: "OpenOrganelle jrc_jurkat-1 ribo_seg instances", why: "ribosome NN reference"}
   val_chromatin_rep5: {path: "{data_root}/data/derived/chromatin/v8/prepass/chromatin_cell1.npz", md5: cd4c3b4c88ba1348d3df12b30370cd24, origin: "chromatin v8 rep5 pre-pass", why: "chromatin metrics are copied only for this exact file (V5)"}
