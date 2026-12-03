@@ -236,6 +236,7 @@ def _check_unified_steps(o, steps, name):
     heterodimers) + registered plugin steps anywhere; hooks must be registered"""
     from ... import registry
     from . import unified as U
+    from ...library import hook as _core_hook  # noqa: F401  (registers the core structure hook `core_structures`)
     plug = registry.names("assembly_step")
     for s in steps:
         if s not in U.STEPS and s not in plug:

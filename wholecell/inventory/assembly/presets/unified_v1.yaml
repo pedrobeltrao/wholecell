@@ -13,9 +13,13 @@ trust:                           # A5: trusted = directly measured (DECISION 202
   min_mass_kda: null             # sensitivity option (plan 2026-12-02 "optionally < 15 kDa = untrusted"): off
                                  # + data.under_detected (curated, with evidence: mtDNA-encoded membrane subunits)
 
-copies_rule:                     # A5: copies = min over trusted subunits of free / stoich
-  outlier_ratio: 4.0             # a trusted subunit > 4x below the median of the other trusted subunits ...
-  max_exclude_mass_frac: 0.10    # ... is left out when its mass share < 0.10 (and >= 2 types remain), else it caps
+copies_rule:                     # A5 revised (Pedro 2026-12-03): median rule
+  method: median                 # copies = median over the trusted subunits of free / stoich; a trusted subunit > outlier_ratio
+                                 # below it is left out of the core (ledger 'exclude'); the others below it and the untrusted
+                                 # ones are raised to it (ledger 'raise', rules median_rule / untrusted_subunit); excess free.
+                                 # (method trusted_min: the first unified rule - min over trusted, 4x outliers left out / cap)
+  outlier_ratio: 4.0
+  max_exclude_mass_frac: 0.10    # trusted_min only
 
 compartment_check:               # A8: one class check for every assembly (machines, complexes, oligomers, dimers)
   classes: {mito: [mitochondrion, mito_matrix, mito_IMS],
@@ -41,8 +45,10 @@ complex_portal:
     source: rcsb                 # rcsb (yeast frozen RCSB cache) | sifts_index (SIFTS + local assembly1 + wwPDB resolu.idx)
     builder: null                # structure hook deciding membrane orientability (yeast: yeast_structures)
     candidates: 40
-    min_coverage: 0.8
+    min_coverage: 0.5            # Pedro 2026-12-03: best entry covering >= 50% of the complex mass; the covered subunits
+                                 # are the complex, the uncovered ones stay free for the later steps
     min_residue_coverage: 0.6
+    residue_coverage_over: covered   # residue coverage of the covered subunits (all: of every subunit, as yeast X5)
     max_residues: 60000
     residue_prefilter: sifts     # entries whose SIFTS-mapped residues give < min_residue_coverage are not checked (the top 4
                                  # by resolution were often fragment crystal structures, e.g. VCP N-domain): inputs.sifts

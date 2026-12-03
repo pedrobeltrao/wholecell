@@ -49,7 +49,30 @@ def main(cell, out, extra=None):
         link_inputs(V10, out, ["inventory/v0/inventory_v0.tsv", "inventory/copies/copies.tsv", "inventory/secms"])
         plugins = ["plugins.jurkat"]
     else:
-        link_inputs(V9, out, ["inventory/yeast/protein_table.parquet", "inventory/copies/copies.tsv", "inventory/secms"])
+        if cfg["inventory"]["copies"].get("adjustments"):
+            link_inputs(V9, out, ["inventory/yeast/protein_table.parquet", "inventory/copies/copies.tsv", "inventory/secms"])
+        else:
+            # ribosome density = a check only (2026-12-03): the v9 copies before the density adjustment (copies /
+            # adjust_factor of the adjusted proteins = the 3.5 pg inventory)
+            import pandas as pd
+            link_inputs(V9, out, ["inventory/secms"])
+            os.makedirs(os.path.join(out, "inventory", "yeast"), exist_ok=True)
+            os.makedirs(os.path.join(out, "inventory", "copies"), exist_ok=True)
+            C = pd.read_csv(f"{V9}/inventory/copies/copies.tsv", sep="\t")
+            adj = C.rule_ids.astype(str).str.contains("adjust.ribosomes_cryoet_density")
+            C.loc[adj, "copies"] = C.loc[adj, "copies"] / C.loc[adj, "adjust_factor"]
+            C.loc[adj, "rule_ids"] = C.loc[adj, "rule_ids"].str.replace(";adjust.ribosomes_cryoet_density", "", regex=False)
+            C.loc[adj, "adjust_factor"] = 1.0
+            P = pd.read_parquet(f"{V9}/inventory/yeast/protein_table.parquet")
+            f = dict(zip(C.gene, C.copies))
+            P["copies_per_cell"] = [f.get(g, c) if g in set(C.gene[adj]) else c for g, c in zip(P.gene, P.copies_per_cell)]
+            for pth in ("inventory/copies/copies.tsv", "inventory/yeast/protein_table.parquet"):
+                if os.path.islink(os.path.join(out, pth)):
+                    os.unlink(os.path.join(out, pth))
+            C.to_csv(os.path.join(out, "inventory/copies/copies.tsv"), sep="\t", index=False)
+            P.to_parquet(os.path.join(out, "inventory/yeast/protein_table.parquet"))
+            print(f"ribosome density adjustment undone for {int(adj.sum())} proteins; inventory "
+                  f"{(P.copies_per_cell * P.mass_da).sum() / 6.02214076e23 * 1e12:.4f} pg", flush=True)
         p["engine"] = yeast_engine(out, lib=YEAST_LIB_FILES)
         ext = os.path.join(V9.split("/data/derived/")[0], "data", "inputs_cache", "yeast_pdb_assemblies_2026-12-03", "assemblies")
         for f in os.listdir(ext):                       # the engine (structure hook) reads assembly files from its pdb dir

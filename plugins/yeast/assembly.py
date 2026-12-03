@@ -248,24 +248,29 @@ def _u_info(st, mod, fn, *args):
 def u_preribosomes(st):
     """pre-ribosome stages as cell-specific curated machines (decision 2026-12-03): subunits = the protein chains of
     each stage structure (engine preribosomes.build: 90S 5WLC, pre-60S 7R7A / 6YLH / 5T62, pre-40S 6FAI), r-proteins
-    included; copies = the trusted-minimum rule on what is left; run before the 80S machine, which then takes the
+    included; copies = the copies rule over the assembly FACTORS (r-proteins are 10-100x more abundant and would set the
+    particle count; as the engine, the count comes from the factors); run before the 80S machine, which then takes the
     r-proteins left (no r-protein equivalents taken off the 80S: per-gene balance)"""
+    import re as _re
     _env(st)
     import preribosomes as prb
+    rprot = _re.compile(r"^(RP[LS]\d+[AB]?|RPP[012][AB]|RPP0|ASC1)$")    # fixed r-protein pattern (RPP1 = RNase P/MRP)
     info = prb.build(st.df, log=_log(st))
     for lid, label, pid, cw in prb.STAGES:
         sub = {g: float(k) for g, k in info[lid]["sub"].items() if g in st.free}
-        r = st.copies_rule([(g, k, [g]) for g, k in sub.items()], lid)
+        r = st.copies_rule([(g, k, [g]) for g, k in sub.items() if not rprot.match(g)], lid)
         if r["excluded"]:
             sub = {g: k for g, k in sub.items() if g not in r["excluded"]}
         n = r["n"]
         if n < 1:
             st.ctx.say(f"  {lid}: < 1 copy ({r['why'] or r['limiting']})"); continue
         st.add(dict(ing_id=lid, kind="machine", label=label, sub=sub, copies=n, struct_src=f"curated:{lid}", pdb=pid,
-                    comp_weights=dict(cw), chain_map="", rule="trusted_min", extra_mass_da=330.0 * info[lid]["n_nt"]),
-               raise_ok={g for g in sub if not st.trusted.get(g)})
-        st.ctx.say(f"  {lid} ({pid}): {n:,.0f} particles; limiting {r['limiting']}; left out {r['excluded']}; capped by "
-                   f"{r['capped_by']}; untrusted raised {r['untrusted']}")
+                    comp_weights=dict(cw), chain_map="", rule="copies_rule", extra_mass_da=330.0 * info[lid]["n_nt"],
+                    excluded_genes=list(r["excluded"])),
+               raise_ok=dict({g: "median_rule" for g in sub if rprot.match(g)},
+                             **{g: r["raise_map"][g] for g in sub if g in r["raise_map"]}))
+        st.ctx.say(f"  {lid} ({pid}): {n:,.0f} particles; left out {r['excluded']}; raised: trusted "
+                   f"{len(r.get('raised_trusted') or [])}, untrusted {len(r['untrusted'])}")
 
 
 def u_er_ribosomes(st):
@@ -344,16 +349,24 @@ def u_supercomplexes(st):
     """III2IV2 (6HU9) = min(III2, IV / 2) of the Complex Portal complexes III (CPX-567) and IV (CPX-1721); orientation by
     the structure hook (a failure leaves them apart)"""
     _env(st)
-    import gemmi
-    import assemblies as asm
-    import extend_complexes as xc
     import supercomplexes as sc
     III, IV = _by_cpx(st, "CPX-567"), _by_cpx(st, "CPX-1721")
     if not III or not IV:
         st.ctx.say(f"supercomplexes: complex III or IV not built ({III}, {IV})"); return
     genes = sorted(set(st.asm[III]["sub"]) | set(st.asm[IV]["sub"]))
-    s = gemmi.read_structure(xc.fetch_assembly(sc.PDB)); s.setup_entities()
-    res, info = asm.build_complex(sc.SC_ID, "III2IV2 supercomplex", sc.PDB, s, genes, dict(zip(st.df.gene, st.df.uniprot)), False, tm=True)
+    b = st.o["complex_portal"]["structure"].get("builder")
+    if b == "yeast_structures" or not b:                # legacy engine builder (kept for comparison)
+        import gemmi
+        import assemblies as asm
+        import extend_complexes as xc
+        s = gemmi.read_structure(xc.fetch_assembly(sc.PDB)); s.setup_entities()
+        res, info = asm.build_complex(sc.SC_ID, "III2IV2 supercomplex", sc.PDB, s, genes, dict(zip(st.df.gene, st.df.uniprot)), False, tm=True)
+    else:                                               # unified structure builder decides orientability (next build)
+        try:
+            res, info = st.hook(b).complex(sc.SC_ID, "III2IV2 supercomplex", sc.PDB, None, {g: 1 for g in genes},
+                                           dict(zip(st.df.gene, st.df.uniprot)), False, True)
+        except Exception as ex:                         # noqa: BLE001
+            res, info = None, {"fail": str(ex)[:200]}
     if res is None:
         st.ctx.say(f"supercomplexes: orientation failed {info}"); return
     n = min(st.asm[III]["copies"], st.asm[IV]["copies"] / 2)
@@ -370,8 +383,7 @@ def u_arp23(st):
     """Arp2/3 (8UXW template, engine actin_patches) as a curated machine: trusted-minimum rule on the free pool; skipped
     when a subunit is already in an assembly (e.g. a Complex Portal Arp2/3 complex)"""
     _env(st)
-    import actin_patches as ap
-    ap.model(dict(zip(st.df.gene, st.df.uniprot)), log=_log(st))
+    import actin_patches as ap                          # gene list / template only (shapes: the structure stage)
     genes = [g for g in ap.ARP23_GENES if g in st.free]
     used = st.used_genes() & set(genes)
     if used:
@@ -380,10 +392,11 @@ def u_arp23(st):
     sub = {g: 1.0 for g in genes if g not in r["excluded"]}
     if r["n"] < 1:
         return
+    excl = list(r["excluded"])
     st.add(dict(ing_id=ap.ARP23, kind="machine", label="Arp2/3 complex", sub=sub, copies=r["n"], struct_src=f"curated:{ap.ARP23}",
                 pdb="8UXW", comp_weights={"cytosol": 1.0}, chain_map=json.dumps({v: k for k, v in ap.ARP23_GENES.items() if k in sub}),
-                rule="trusted_min"), raise_ok={g for g in sub if not st.trusted.get(g)})
-    st.ctx.say(f"Arp2/3 complex: {r['n']:,.0f} copies (limiting {r['limiting']}, left out {r['excluded']})")
+                rule="copies_rule", excluded_genes=excl), raise_ok={g: r["raise_map"][g] for g in sub if g in r["raise_map"]})
+    st.ctx.say(f"Arp2/3 complex: {r['n']:,.0f} copies (left out {r['excluded']})")
 
 
 def u_f_actin(st):

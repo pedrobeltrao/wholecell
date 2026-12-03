@@ -26,6 +26,16 @@ frozen_inputs:
     kind: structure
     url: "https://files.rcsb.org/download/<ID>-assembly1.cif.gz"
     version: "fetched 2026-12-03 (scripts/dev/pdb_assembly_fetch.py)"
+  next_uniprot_features_yeast_v2:
+    path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_yeast_features_v2.tsv.gz"
+    md5: ad16761e6f2a6334a5e7eb8953871b09
+    why: "UniProt features for the core structure hook (part B nx_uniprot_yeast_features)"
+    kind: annotation
+  next_af_pdb_interface:
+    path: "{data_root}/data/derived/next_build_2026-12-03/structures/af_pdb_interface.tsv"
+    md5: 717133aa94d08cb56bfbb3cf060c0b3c
+    why: "AF vs PDB interface agreement (part B; agree = interface-residue Jaccard >= 0.3; no_contacting_pdb_pair)"
+    kind: structure
   next_sifts:
     path: "{data_root}/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz"
     md5: e57ffdf1c227c8d4d194c7e78d5167b0
@@ -34,6 +44,9 @@ frozen_inputs:
     url: "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/pdb_chain_uniprot.tsv.gz"
     version: "SIFTS 2026-11-01"
 inventory:
+  copies:
+    adjustments: []                    # Pedro 2026-12-03: the ribosome density is a check only (anchor_check
+                                       # cryoet_density_target 262,722), no longer a copy adjustment
   adapters:
     assembly: assembly_unified
   ingredients: assembly.unified
@@ -42,15 +55,22 @@ inventory:
       preset: unified_v1
       overrides:
         secms: {source_id: yeast_final}
-        steps: [machines_geometry, yeast_barrel_monomers, yeast_u_preribosomes, machines, complex_portal, free_pool_cap,
+        steps: [machines_geometry, yeast_u_preribosomes, machines, complex_portal, free_pool_cap,
                 yeast_u_er_ribosomes, yeast_u_mitoribosomes, yeast_u_supercomplexes, yeast_u_arp23, yeast_u_f_actin,
                 homo_oligomers, heterodimers]
         # one PDB index for both cells (SIFTS + local assembly1 files + wwPDB resolutions); the X5 RCSB cache only answered
         # the queries X5 made (2026-12-03: 3,784 of 5,717 accessions missing) -> yeast assembly files the rule checks
         # are fetched into inputs_cache (scripts/dev/pdb_assembly_fetch.py)
-        complex_portal: {structure: {source: sifts_index, builder: yeast_structures}}
-        homo_oligomers: {state_source: uniprot_oligomer_n, builder: yeast_structures}
-        heterodimers: {builder: yeast_structures, evidence: {string_id: {column: "Gene Names (ordered locus)", prefix: "4932."}}}
+        complex_portal: {structure: {source: sifts_index, builder: core_structures}}
+        homo_oligomers: {state_source: uniprot_oligomer_n, builder: core_structures}
+        heterodimers: {builder: core_structures, evidence: {string_id: {column: "Gene Names (ordered locus)", prefix: "4932."}}}
+      structures:                        # core structure hook (part B): membrane orientability, both cells
+        features: next_uniprot_features_yeast_v2
+        afdb_dimer_dirs: ["{yeast_root}/inputs/afdb_yeast_dimers/homodimers", "{yeast_root}/inputs/afdb_yeast_dimers/heterodimers"]
+        pdb_dir: yeast_pdb_cache
+        pdb_dirs_extra: [next_yeast_pdb_extra]
+        sifts: next_sifts
+        out: build:inventory/assembly/structures
       engine:                            # = assembly_steps.engine of config/cells/yeast.yaml (the build's engine/ layout)
         root: "build:engine/root"
         work: "build:engine/work"
@@ -79,7 +99,7 @@ inventory:
         sifts: next_sifts
         uniprot_full: inv_yeast_uniprot
         string_links: "{yeast_root}/yeast_cell_dev_bundle/pipeline/data/string/4932.protein.links.v12.0.txt.gz"
-        af_pdb_interface: "{data_root}/data/derived/next_build_2026-12-03/structures/af_pdb_interface.tsv"   # TODO (B2 guard)
+        af_pdb_interface: next_af_pdb_interface          # B2 guard (part B)
       data:
         curated_machines: plugins/yeast/data/assembly/unified/curated_machines.tsv
         curated_machine_subunits: plugins/yeast/data/assembly/unified/curated_machine_subunits.tsv

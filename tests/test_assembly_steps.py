@@ -283,20 +283,23 @@ def test_unified_rules():
     for m in ("_row", "raise_", "drop", "add", "copies_rule", "mass_weighted", "in_assemblies", "release", "transfer"):
         setattr(st, m, types.MethodType(getattr(U.UnifiedState, m), st))
     units = [(g, 1.0, [g]) for g in "ABCD"]
-    r = st.copies_rule(units, "x")
-    assert r["excluded"] == ["C"] and r["n"] == 900.0 and r["untrusted"] == ["D"]      # C: 9x below, 5% of the mass
+    r = st.copies_rule(units, "x")                     # median rule: median(A 1000, B 900, C 100) = 900
+    assert r["n"] == 900.0 and r["excluded"] == ["C"] and r["untrusted"] == ["D"]      # C: 9x below the median
+    assert r["raise_map"] == {"A": "median_rule", "B": "median_rule", "D": "untrusted_subunit"}
+    st.o = dict(o, copies_rule=dict(o["copies_rule"], method="trusted_min"))
     st.mass["C"] = 50e3
     r2 = st.copies_rule(units, "y")
-    assert r2["capped_by"] == ["C"] and r2["n"] == 100.0                                 # too heavy to leave out: caps
+    assert r2["capped_by"] == ["C"] and r2["n"] == 100.0                                 # trusted_min: too heavy to leave out
+    st.o = o
     st.add(dict(ing_id="X", kind="complex", sub={"A": 1.0, "B": 1.0, "D": 1.0}, copies=r["n"], struct_src="pdb:1abc",
-                comp_weights={"cytosol": 1.0}), raise_ok={"D"})
-    assert st.free["B"] == 0.0 and st.free["D"] == 0.0
+                comp_weights={"cytosol": 1.0}, excluded_genes=["C"]), raise_ok=r["raise_map"])
+    assert st.free["B"] == 0.0 and st.free["D"] == 0.0 and st.free["A"] == 100.0
     raised = sum(x["delta_copies"] for x in st.ledger if x["kind"] == "raise")
-    assert abs(raised - 895.0) < 1e-9
+    assert abs(raised - 895.0) < 1e-9 and any(x["kind"] == "exclude" and x["gene"] == "C" for x in st.ledger)
     try:
         st.add(dict(ing_id="Y", kind="complex", sub={"A": 1.0, "B": 1.0}, copies=10.0, struct_src="pdb:1abc",
                     comp_weights={"cytosol": 1.0}))
-        raise AssertionError("a trusted shortfall must not be raised")
+        raise AssertionError("a shortfall outside raise_ok must not be raised")
     except ValueError:
         pass
     st.drop("E", 100.0, "free_pool_cap:test", "test")

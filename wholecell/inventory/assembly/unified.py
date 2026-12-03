@@ -115,7 +115,8 @@ class UnifiedState(IngredientState):
             return None
         if a["ing_id"] in self.asm:
             raise ValueError(f"assembly {a['ing_id']} added twice")
-        raise_ok = set(raise_ok)
+        rule_of = dict(raise_ok) if isinstance(raise_ok, dict) else {g: raise_rule for g in raise_ok}
+        raise_ok = set(rule_of)
         for g, s in a["sub"].items():                   # check first: an assembly is added whole or not at all
             need, have = n * s, self.free.get(g, 0.0)
             if need > have and g not in raise_ok and need - have > 1e-9 * max(need, 1.0):
@@ -125,14 +126,19 @@ class UnifiedState(IngredientState):
             if need > have:
                 short = need - have
                 if g in raise_ok:
-                    self.raise_(g, short, raise_rule, raise_reason or f"raised to {n:.1f} x {s:g} for {a['ing_id']}", a["ing_id"])
+                    self.raise_(g, short, rule_of[g], raise_reason or f"raised to {n:.1f} x {s:g} for {a['ing_id']} ({rule_of[g]})",
+                                a["ing_id"])
                 else:
                     self.raise_(g, short, "float_rounding", "float rounding of the copies rule", a["ing_id"])
             self.free[g] -= need
             if self.free[g] < 0:
                 self.free[g] = 0.0
             self._row(g, "consume", -need, a.get("rule", self.step), f"into {a['ing_id']}", a["ing_id"])
+        for g in a.get("excluded_genes") or ():          # A5: trusted outliers left out of the core (no copies move)
+            self._row(g, "exclude", 0.0, "median_rule_outlier", f"> {self.o['copies_rule']['outlier_ratio']}x below the median: "
+                      f"left out of {a['ing_id']}", a["ing_id"])
         a = dict(a)
+        a.pop("excluded_genes", None)
         a.setdefault("step", self.step)
         a["copies"] = n
         a.setdefault("mass_da", _lsum(self.mass.get(g, 0.0) * s for g, s in a["sub"].items()) + a.get("extra_mass_da", 0.0))
@@ -244,6 +250,26 @@ class UnifiedState(IngredientState):
             if mass_u[u] is None:
                 mass_u[u] = s * float(np.mean([self.mass.get(g, 0.0) for g in gs]))
         tot_m = _lsum(mass_u.values()) or 1.0
+        gen = {u: gs for u, s, gs in units}
+        if ro.get("method", "median") == "median":
+            # copies = median over trusted units of free / stoich; trusted units > outlier_ratio below it are left out;
+            # the others below it and the untrusted ones are raised to it (raise_map); >= 2 unit types must remain
+            med = float(np.median([avail[u] for u in trusted]))
+            out["median_trusted"] = med
+            out["excluded"] = [u for u in trusted if avail[u] * float(ro["outlier_ratio"]) < med]
+            keep = [u for u, _, _ in units if u not in out["excluded"]]
+            if len(keep) < min(2, len(units)):          # a homo-oligomeric machine (one unit) is fine
+                out["why"] = f"< 2 subunit types left after leaving out {out['excluded']}"
+                if record:
+                    self.rule_rows.append(_rule_row(self.step, out, avail))
+                return out
+            out["n"] = med
+            out["limiting"] = None
+            out["raised_trusted"] = [u for u in trusted if u not in out["excluded"] and avail[u] < med]
+            out["raise_map"] = {g: ("untrusted_subunit" if u in untrusted else "median_rule") for u in keep for g in gen[u]}
+            if record:
+                self.rule_rows.append(_rule_row(self.step, out, avail))
+            return out
         outl = []
         for u in trusted:
             others = [avail[v] for v in trusted if v != u]
@@ -257,6 +283,7 @@ class UnifiedState(IngredientState):
             else:
                 out["capped_by"] = outl
         keep = [u for u in trusted if u not in out["excluded"]]
+        out["raise_map"] = {g: "untrusted_subunit" for u in untrusted for g in gen[u]}
         out["n"] = float(min(avail[u] for u in keep))
         out["limiting"] = min(keep, key=lambda u: avail[u])
         out["median_trusted"] = float(np.median([avail[u] for u in trusted]))
@@ -272,6 +299,7 @@ class UnifiedState(IngredientState):
 
 def _rule_row(step, r, avail):
     return dict(step=step, assembly=r["label"], copies=r["n"], limiting=r["limiting"],
+                raised_trusted=";".join(map(str, r.get("raised_trusted") or [])),
                 limiting_free=avail.get(r["limiting"]) if r["limiting"] else None, median_trusted=r["median_trusted"],
                 excluded_outliers=";".join(map(str, r["excluded"])), capped_by_outliers=";".join(map(str, r["capped_by"])),
                 untrusted_raised=";".join(map(str, r["untrusted"])), why=r["why"],
@@ -444,7 +472,7 @@ def _local_assembly(st, pid):
     return None
 
 
-def _coverage(fn, sub, acc_of, mass, ent_acc):
+def _coverage(fn, sub, acc_of, mass, ent_acc, covered_only=False):
     """yeast extend_complexes.coverage (ingredient_steps._assembly_coverage) + the chain -> gene map of the subunits"""
     import gemmi
     st = gemmi.read_structure(fn); st.setup_entities()      # as the yeast code (the structure hooks get this object)
@@ -463,9 +491,10 @@ def _coverage(fn, sub, acc_of, mass, ent_acc):
                 obs[a] = max(obs.get(a, 0), len(span))
                 if a in gene_of and ch.name not in chain_map:
                     chain_map[ch.name] = gene_of[a]
-    tot = _lsum(mass[g] for g in sub)
-    cov = _lsum(mass[g] * min(1.0, obs.get(acc_of[g], 0) / (mass[g] / 110.0)) for g in sub) / tot
     pdb_sub = {g: present[acc_of[g]] for g in sub if present.get(acc_of[g], 0) > 0}
+    over = pdb_sub if (covered_only and pdb_sub) else sub      # residue coverage of the covered subunits (rule 2026-12-03)
+    tot = _lsum(mass[g] for g in over)
+    cov = _lsum(mass[g] * min(1.0, obs.get(acc_of[g], 0) / (mass[g] / 110.0)) for g in over) / tot
     res = None
     for tag in ["_refine.ls_d_res_high", "_em_3d_reconstruction.resolution", "_reflns.d_resolution_high"]:
         try:
@@ -499,12 +528,14 @@ def best_assembly(st, sub, acc_of, so, log, prefer=None, diag=None, all_passing=
     if so.get("residue_prefilter") == "sifts":
         # SIFTS estimate of the residue coverage (same formula as _coverage); entries SIFTS does not map are kept
         sp = sifts_spans(st)
-        tot_m = _lsum(mass[g] for g in sub)
         keep = []
+        cov_only = so.get("residue_coverage_over", "all") == "covered"
         for res, e in scored:
             if e.lower() not in st._spans_pdb:
                 keep.append((res, e)); continue
-            est = _lsum(mass[g] * min(1.0, sp.get((e.lower(), acc_of[g]), 0.0) / (mass[g] / 110.0)) for g in sub) / tot_m
+            gg = [g for g in sub if acc_of[g] in info[e]["uniprot"]] if cov_only else list(sub)
+            tot_m = _lsum(mass[g] for g in gg) or 1.0
+            est = _lsum(mass[g] * min(1.0, sp.get((e.lower(), acc_of[g]), 0.0) / (mass[g] / 110.0)) for g in gg) / tot_m
             if est >= so["min_residue_coverage"]:
                 keep.append((res, e))
         scored = keep
@@ -525,7 +556,8 @@ def best_assembly(st, sub, acc_of, so, log, prefer=None, diag=None, all_passing=
             continue
         ent = R.entity_uniprot(pid)
         try:
-            cov, r_, nres, s, psub, cmap = _coverage(fn, sub, acc_of, mass, ent)
+            cov, r_, nres, s, psub, cmap = _coverage(fn, sub, acc_of, mass, ent,
+                                                     covered_only=so.get("residue_coverage_over", "all") == "covered")
         except Exception as ex:                                   # noqa: BLE001  (unreadable file: next candidate)
             log(f"  {pid}: {ex}"); continue
         present = _lsum(mass[g] * sub[g] for g in psub) / tot
@@ -579,17 +611,23 @@ def af_passes(st, r, annotated=False):
 
 
 def interface_agreement(st):
-    """B2 guard: AF-vs-PDB interface agreement table of the structures agent (acc_a, acc_b, pdb, agree); pairs with
-    agree = false use PDB. TODO(next build): the table does not exist yet -> every pair is treated as agreeing."""
+    """B2 guard: the AF-vs-PDB interface table of part B (inputs.af_pdb_interface: cell, acc_a, acc_b, kind, af_model,
+    pdb, agree, status; agree = interface-residue Jaccard >= 0.3). Returns {frozenset(acc_a, acc_b): (verdict, pdb)} for
+    this cell, verdict 'agree' | 'disagree' (the AF pair is not used: the PDB entry is) | 'no_contact' (the two proteins
+    do not touch in the PDB biological assembly: not built as an AF pair). Pairs not in the table: no PDB to compare."""
     p = st.inputs.get("af_pdb_interface")
     if not p:
         return {}
-    path = st.frozen("af_pdb_interface")
-    if not os.path.exists(path):
-        st.ctx.say(f"AF-vs-PDB interface table {path} not present yet: all pairs treated as agreeing (TODO)")
-        return {}
-    T = pd.read_csv(path, sep="\t")
-    return {frozenset((a, b)): (str(ag).lower() in ("true", "1"), p_) for a, b, p_, ag in zip(T.acc_a, T.acc_b, T.pdb, T.agree)}
+    T = pd.read_csv(st.frozen("af_pdb_interface"), sep="\t", dtype=str, keep_default_na=False)
+    cell = str(st.ctx.cfg.get("cell_id", ""))
+    if "cell" in T.columns and cell:
+        T = T[T.cell == cell]
+    out = {}
+    for a, b, p_, ag, stt in zip(T.acc_a, T.acc_b, T.pdb, T.agree, T.status):
+        v = "no_contact" if stt == "no_contacting_pdb_pair" else ("agree" if ag.lower() in ("true", "1") else "disagree")
+        out[frozenset((a, b))] = (v, p_)
+    st.ctx.say(f"AF-vs-PDB interfaces ({cell}): " + str(collections.Counter(v for v, _ in out.values())))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ curated machines
@@ -672,25 +710,27 @@ def _machines(st, geometry):
         if is_geo != geometry:
             continue
         units = _machine_units(st, m, SUB, cp)
+        excl_genes = []
         if rule.startswith("hook:"):
             n, why = float(st.hook(rule[5:])(st)), f"geometry count (hook {rule[5:]})"
         elif rule.startswith("count:"):
             n, why = float(rule[6:]), "geometry count (cell data)"
-        elif rule == "trusted_min":
+        elif rule in ("copies_rule", "trusted_min"):          # trusted_min: the name in the first unified tables
             r = st.copies_rule(units, m.machine)
-            n, why = r["n"], "trusted-minimum rule"
+            excl_genes = [g for u in units if u[0] in r["excluded"] for g in u[2]]
+            n, why = r["n"], ("median rule" if st.o["copies_rule"].get("method", "median") == "median" else "trusted-minimum rule")
             if r["excluded"]:
                 units = [u for u in units if u[0] not in r["excluded"]]
                 why += f"; left out (> {st.o['copies_rule']['outlier_ratio']}x below): {r['excluded']}"
         else:
-            raise ValueError(f"data.curated_machines {m.machine}: copies '{rule}' (unified: trusted_min | hook:<name> | count:<n>)")
+            raise ValueError(f"data.curated_machines {m.machine}: copies '{rule}' (unified: copies_rule | hook:<name> | count:<n>)")
         if n <= 0:
             st.ctx.say(f"machine {m.machine}: 0 copies ({why})"); continue
         sub = _split_family(st, units, n)
         for f, s, gs in units:                         # a family without any copies: its first gene (raised below)
             if gs and not any(g in sub for g in gs):
                 sub[gs[0]] = s
-        raise_ok = set(sub) if is_geo else {g for u, s, gs in units if not any(st.trusted.get(x) for x in gs) for g in gs}
+        raise_ok = {g: "geometry_count" for g in sub} if is_geo else {g: r["raise_map"].get(g, "untrusted_subunit") for g in sub}
         pdb, src, cmap = m.pdb, f"curated:{m.machine}", ""
         if m.pdb == "auto":                            # structure by the PDB selection rule (B2) on the machine's subunits
             rep = {max(gs, key=lambda g: st.free.get(g, 0.0)): s for f, s, gs in units if gs}
@@ -703,10 +743,9 @@ def _machines(st, geometry):
                 why += "; no PDB entry passes the selection rule (structure: curated, TODO)"
         a = dict(ing_id=m.machine, cpx=m.machine if m.machine.startswith("CPX-") else "", kind="machine", label=m.label,
                  sub=sub, copies=n, struct_src=src,
-                 pdb=pdb, membrane=getattr(m, "membrane", "") or "", rule="geometry_count" if is_geo else "trusted_min",
-                 comp_weights=_machine_weights(st, m, sub), chain_map=cmap, note=why)
-        st.add(a, raise_ok=raise_ok, raise_rule="geometry_count" if is_geo else "untrusted_subunit",
-               raise_reason=f"{m.machine}: {why}")
+                 pdb=pdb, membrane=getattr(m, "membrane", "") or "", rule="geometry_count" if is_geo else "copies_rule",
+                 comp_weights=_machine_weights(st, m, sub), chain_map=cmap, note=why, excluded_genes=excl_genes)
+        st.add(a, raise_ok=raise_ok, raise_reason=f"{m.machine}: {why}")
         st.ctx.say(f"machine {m.machine}: {n:,.0f} copies ({why}); {len(units)} subunit families")
 
 
@@ -784,7 +823,7 @@ def complex_portal(st):
     agree = interface_agreement(st)
     rows = _cp_rows(st, cp)
     units = lambda sub: [(g, float(s), [g]) for g, s in sub.items()]
-    pre = _prefetch_structures(st, rows, so, template, prefer) if builder is None else {}
+    pre = _prefetch_structures(st, rows, so, template, prefer) if (builder is None or so.get("builder") == "core_structures") else {}
     for r in rows:
         est = st.copies_rule(units(r["sub"]), r["cpx"], record=False)
         r["est"] = est["n"]
@@ -811,8 +850,10 @@ def complex_portal(st):
             a_, b_ = (acc_of[g] for g in sub)
             m = het_ok.get(frozenset((a_, b_)))
             ag = agree.get(frozenset((a_, b_)))
-            if m is not None and (ag is None or ag[0]):
+            if m is not None and (ag is None or ag[0] == "agree"):
                 struct, kind, psub = f"afdb_complex:{m.model}", "heterodimer", dict(sub)
+            elif m is not None:
+                rec["af_vs_pdb"] = ag[0]                 # disagree / no contact: the PDB rule decides
         if struct is None:
             acc_c = dict(acc_of)
             for g, par in template.get(r["cpx"], {}).items():
@@ -832,15 +873,20 @@ def complex_portal(st):
                 rec["outcome"] = f"no structure ({why})"; tried.append(rec); continue
             pid, res, cov, s_obj, psub, cmap = b
             struct = f"pdb:{pid}"
+        rec["uncovered"] = ";".join(g for g in sub if g not in psub)   # stay free for the later steps
+        if len(psub) < 2:
+            rec["outcome"] = "PDB entry covers one subunit type only (left to the homo-oligomer step)"; tried.append(rec); continue
         cr = st.copies_rule(units(psub), r["cpx"])
         rec.update(excluded=";".join(cr["excluded"]), capped_by=";".join(cr["capped_by"]),
-                   untrusted_raised=";".join(cr["untrusted"]), struct_src=struct, pdb=pid, coverage=cov)
+                   untrusted_raised=";".join(cr["untrusted"]), raised_trusted=";".join(cr.get("raised_trusted") or []),
+                   struct_src=struct, pdb=pid, coverage=cov)
         if cr["excluded"]:
             psub = {g: k for g, k in psub.items() if g not in cr["excluded"]}
             cmap = {c: g for c, g in cmap.items() if g in psub}
         n = cr["n"]
         if n < float(o["min_copies"]):
             rec["outcome"] = f"< {o['min_copies']} copy ({cr['why'] or 'limiting ' + str(cr['limiting'])})"; tried.append(rec); continue
+        excl = list(cr["excluded"])
         ing_id = _ing_id(r["cpx"], r["name"]) if o["ing_id"] == "cpx_name" else r["cpx"]
         tm = any(st.ntm.get(g, 0) > 0 for g in psub)
         nnt, info = 0, {}
@@ -853,10 +899,10 @@ def complex_portal(st):
                         continue
                     b2, info2 = _safe(builder.complex, ing_id, r["name"], pid2.upper(), s2, psub2, acc_of, r["rna"], True)
                     if b2 is not None:
-                        psub2 = {g: k for g, k in psub2.items() if g not in cr["excluded"]}
                         cr2 = st.copies_rule(units(psub2), r["cpx"])
-                        if cr2["n"] >= float(o["min_copies"]):
-                            built, info, pid, res, cov, psub, n = b2, info2, pid2, res2, cov2, psub2, cr2["n"]
+                        psub2 = {g: k for g, k in psub2.items() if g not in cr2["excluded"]}
+                        if cr2["n"] >= float(o["min_copies"]) and len(psub2) >= 2:
+                            built, info, pid, res, cov, psub, n, cr, excl = b2, info2, pid2, res2, cov2, psub2, cr2["n"], cr2, list(cr2["excluded"])
                             cmap = {c: g for c, g in cmap2.items() if g in psub}
                             struct = f"pdb:{pid}"; rec.update(struct_src=struct, pdb=pid, coverage=cov)
                             break
@@ -865,9 +911,10 @@ def complex_portal(st):
             nnt = built[1]
         a = dict(ing_id=ing_id, cpx=r["cpx"], kind=kind, label=r["name"], sub={g: float(k) for g, k in psub.items()},
                  copies=n, struct_src=struct, pdb=pid, resolution=res, coverage=cov, chain_map=json.dumps(cmap) if cmap else "",
-                 rna=r["rna"], extra_mass_da=nnt * float(o["nucleotide_mass_da"]), rule="trusted_min",
-                 membrane="TM" if tm else "", memb_score=info.get("score"))
-        st.add(a, raise_ok={g for g in psub if not st.trusted.get(g)}, raise_reason=f"{r['cpx']}: untrusted subunit raised to the complex count")
+                 rna=r["rna"], extra_mass_da=nnt * float(o["nucleotide_mass_da"]), rule="copies_rule",
+                 membrane="TM" if tm else "", memb_score=info.get("score"), excluded_genes=excl)
+        st.add(a, raise_ok={g: cr["raise_map"].get(g, "untrusted_subunit") for g in psub if g in cr["raise_map"]},
+               raise_reason=f"{r['cpx']}: raised to the complex count")
         used |= set(psub)
         rec.update(outcome="added", copies=n)
         tried.append(rec)
@@ -1046,6 +1093,7 @@ def homo_oligomers(st):
             and not (excl and excl.match(g)) and isinstance(st.acc.get(g), str) and st.acc.get(g)]
     states = (_pdb_consensus_states if o["state_source"] == "pdb_consensus" else _uniprot_states)(st, cand)
     afh = af_table(st, "afdb_homodimers", "homo")
+    agree = interface_agreement(st)
     af = {}
     for r in afh.itertuples():
         if r.acc_a not in af or r.ipsae > af[r.acc_a].ipsae:
@@ -1064,6 +1112,11 @@ def homo_oligomers(st):
         stt = states.get(g)
         state, pid, why = (stt[0], stt[1], stt[2]) if stt else (None, None, "")
         d = af.get(acc)
+        ag = agree.get(frozenset((acc,)))              # homodimer rows: acc_a == acc_b
+        if d is not None and ag is not None and ag[0] != "agree":
+            if ag[0] == "disagree" and (state is None or state == 2):
+                state, pid, why = 2, ag[1], why or "AF/PDB interfaces disagree: PDB dimer"
+            d = None                                   # B2: the AF homodimer is not used (disagree / no PDB contact)
         src, n_ch = None, None
         if state is not None and state >= 3:
             src, n_ch = (pid if str(pid).startswith("curated:") else f"pdb:{pid}"), state
@@ -1081,9 +1134,9 @@ def homo_oligomers(st):
         if builder is not None and tm:
             lib_id = f"{g}_oligo"
             if src.startswith("afdb_complex:"):
-                built, info = builder.af_homodimer(lib_id, d.model, acc, tm)
+                built, info = _safe(builder.af_homodimer, lib_id, d.model, acc, tm)
             elif src.startswith("pdb:"):
-                built, info = builder.pdb_homo(lib_id, src[4:], n_ch, tm, only_acc=None)
+                built, info = _safe(builder.pdb_homo, lib_id, src[4:], n_ch, tm, None)
             else:
                 built, info = 0, {}
             if built is None:
@@ -1220,8 +1273,10 @@ def heterodimers(st):
             why = st.compartments_ok([ga, gb])
         ag = agree.get(k)
         src = f"afdb_complex:{r.model}"
-        if why is None and ag is not None and not ag[0]:
+        if why is None and ag is not None and ag[0] == "disagree":
             src = f"pdb:{ag[1]}"                       # B2: AF and PDB interfaces disagree -> the PDB entry
+        elif why is None and ag is not None and ag[0] == "no_contact":
+            why = "no contact between the partners in the PDB assembly"
         rows.append(dict(model=r.model, a=ga, b=gb, acc_a=a, acc_b=b, ipTM=r.iptm, ipSAE=r.ipsae, pDockQ2=r.pdockq2,
                          publications=pubs, complex_portal=cpx, sec_r=sr, string=ss, af_local=r.local,
                          decision=why or "accepted", struct_src=src, copies=0.0))
@@ -1244,7 +1299,11 @@ def heterodimers(st):
         tm = st.ntm.get(r["a"], 0) > 0 or st.ntm.get(r["b"], 0) > 0
         lib_id = re.sub(r"\W+", "_", f"{r['a']}-{r['b']}").replace("-", "_") + "_het"
         if builder is not None and tm:
-            built, info = builder.heterodimer(lib_id, r["model"], r["acc_a"], r["acc_b"], tm)
+            if r["struct_src"].startswith("pdb:"):
+                built, info = _safe(builder.complex, lib_id, r["a"] + "-" + r["b"], r["struct_src"][4:], None,
+                                    {r["a"]: 1, r["b"]: 1}, st.acc, False, True)
+            else:
+                built, info = _safe(builder.heterodimer, lib_id, r["model"], r["acc_a"], r["acc_b"], tm)
             if built is None:
                 r["decision"] = f"membrane orientation failed ({info.get('fail')})"; continue
         st.add(dict(ing_id=lib_id, kind="heterodimer", label=f"{r['a']}-{r['b']} heterodimer", sub={r["a"]: 1.0, r["b"]: 1.0},

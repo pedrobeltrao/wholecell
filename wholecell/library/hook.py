@@ -54,6 +54,7 @@ class CoreStructures:
         self.feats_path = R(c["features"])
         self.dirs = [R(d) for d in c.get("afdb_dimer_dirs", [])]
         self.pdb_dir = R(c["pdb_dir"]) if c.get("pdb_dir") else None
+        self.pdb_dirs = [self.pdb_dir] * (self.pdb_dir is not None) + [R(d) for d in c.get("pdb_dirs_extra", [])]   # + fetched
         self.sifts_path = R(c["sifts"]) if c.get("sifts") else None
         self.out = R(c.get("out", "build:inventory/assembly/structures"))
         self.P = dict(U.PRESET); self.P.update(c.get("params") or {})
@@ -79,10 +80,11 @@ class CoreStructures:
         return self._sifts[self._sifts.PDB == str(pid).lower()]
 
     def fetch_assembly(self, pid):
-        for n in (f"{pid}-assembly1.cif.gz", f"{str(pid).upper()}-assembly1.cif.gz", f"{str(pid).lower()}-assembly1.cif.gz"):
-            p = os.path.join(self.pdb_dir, n)
-            if os.path.exists(p):
-                return p
+        for d in self.pdb_dirs:
+            for n in (f"{pid}-assembly1.cif.gz", f"{str(pid).upper()}-assembly1.cif.gz", f"{str(pid).lower()}-assembly1.cif.gz"):
+                p = os.path.join(d, n)
+                if os.path.exists(p):
+                    return p
         raise FileNotFoundError(f"core_structures: {pid}-assembly1.cif.gz not in {self.pdb_dir} (offline; freeze it first)")
 
     def _keep(self, e, info, ident, tm, retry):

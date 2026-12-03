@@ -19,6 +19,16 @@ frozen_inputs:
     kind: annotation
     url: "https://rest.uniprot.org/uniprotkb/stream (organism 9606, reviewed; fields in hdr_human.txt)"
     version: "UniProt 2026_04 (fetched 2026-12-03)"
+  next_uniprot_features_human_v2:
+    path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_human_features_v2.tsv.gz"
+    md5: fa4ef9dfbed6803721ae298532aa5a5d
+    why: "UniProt features for the core structure hook (part B nx_uniprot_human_features)"
+    kind: annotation
+  next_af_pdb_interface:
+    path: "{data_root}/data/derived/next_build_2026-12-03/structures/af_pdb_interface.tsv"
+    md5: 717133aa94d08cb56bfbb3cf060c0b3c
+    why: "AF vs PDB interface agreement (part B; agree = interface-residue Jaccard >= 0.3; no_contacting_pdb_pair)"
+    kind: structure
 inventory:
   adapters:
     assembly: assembly_unified
@@ -28,11 +38,18 @@ inventory:
       preset: unified_v1
       overrides:
         secms: {source_id: jurkat_final}
-        complex_portal: {ing_id: cpx, structure: {source: sifts_index}}
-        homo_oligomers: {state_source: pdb_consensus}
+        complex_portal: {ing_id: cpx, structure: {source: sifts_index, builder: core_structures}}
+        homo_oligomers: {state_source: pdb_consensus, builder: core_structures}
+        heterodimers: {builder: core_structures}
         compartment_check:
           keep: [SKP1-FBXL12, ASB9-ELOC, WSB1-ELOC, RTKN-RHOC, RTKN-CDC42, UQCC1-UQCC2, BCL2L2-BMF, BCL2A1-BCL2L11,
                  BCL2A1-PMAIP1, PRELID3B-TRIAP1, CIBAR1-CBY1]    # = rules_v4.yaml keep_het (curated, v4.h)
+      structures:                        # core structure hook (part B, wholecell/library/hook.py): membrane orientability
+        features: next_uniprot_features_human_v2
+        afdb_dimer_dirs: [lib_afdb_complex_models]
+        pdb_dir: inv_pdb_assemblies
+        sifts: inv_sifts
+        out: build:inventory/assembly/structures
       pdb_entity_cache: "{data_root}/data/inputs_cache/pdb_entity_uniprot_human_2026-12-03.json"
       workers: 8
       inputs:
@@ -50,8 +67,7 @@ inventory:
         afdb_homodimers: inv_afdb_homodimer_table
         afdb_heterodimers_models: lib_afdb_complex_models
         afdb_homodimers_models: lib_afdb_complex_models
-        # B2 guard (structures agent); TODO: declare as a frozen input with md5 once it exists
-        af_pdb_interface: "{data_root}/data/derived/next_build_2026-12-03/structures/af_pdb_interface.tsv"
+        af_pdb_interface: next_af_pdb_interface          # B2 guard (part B)
       data:
         curated_machines: plugins/jurkat/data/assembly/unified/curated_machines.tsv
         curated_machine_subunits: plugins/jurkat/data/assembly/unified/curated_machine_subunits.tsv
