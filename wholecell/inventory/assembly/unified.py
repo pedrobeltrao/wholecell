@@ -1438,31 +1438,52 @@ def pack_table(ctx):
     (schema.PACK_TABLE). Float copies (stochastic rounding at pack request time); struct_src per row as assembly wrote it
     (afdb_monomer:<acc> | afdb_complex:<model> | pdb:<id> | curated:<id>), stoich per gene; kind monomer -> 'protein'
     (pack-table convention of both cells), assemblies keep their kind (machine, complex, homo_oligomer, heterodimer);
-    signal_frac = subunit-mass share with a UniProt signal peptide (params.uniprot_features), mito_om_frac = 0 (TODO:
-    the Jurkat 'Mitochondrion outer membrane' annotation; not used by the yeast pack)"""
+    signal_frac = subunit-mass share with a UniProt signal peptide (params.uniprot_features); mito_om_frac = subunit-mass
+    share annotated 'Mitochondrion outer membrane' in the UniProt subcellular location (the Jurkat v10 rule of
+    ingredients_v0, plugins/jurkat/inventory/ingredients.py: params.inputs.uniprot_full, the table v10 / v9 read, else
+    the uniprot_features table when it has the column); read by the pack mapping rule MITO_IM -> MITO_OM (>= 0.5).
+    Gene -> UniProt from assembly/inventory_v0_complexed.tsv (every gene, also those fully inside assemblies)."""
     from .. import schema
     I = pd.read_csv(ctx.need("assembly/ingredients.csv"))
     p = ctx.params("assembly_unified")
-    sig = {}
-    feats = (p.get("inputs") or {}).get("uniprot_features")
+    inp = p.get("inputs") or {}
+    sig, om = {}, {}
+    feats = inp.get("uniprot_features")
     if feats:
         U = pd.read_csv(ctx.resolve(feats), sep="\t", usecols=["Entry", "Signal peptide"], dtype=str)
         sig = dict(zip(U.Entry, U["Signal peptide"].notna()))
+    loc_src = inp.get("uniprot_full") or feats
+    if loc_src:
+        f = ctx.resolve(loc_src)
+        cols = pd.read_csv(f, sep="\t", nrows=0).columns
+        if "Subcellular location [CC]" in cols:
+            U = pd.read_csv(f, sep="\t", usecols=["Entry", "Subcellular location [CC]"], dtype=str)
+            om = dict(zip(U.Entry, U["Subcellular location [CC]"].fillna("").str.contains("Mitochondrion outer membrane", regex=False)))
     B = pd.read_csv(ctx.need("assembly/gene_balance.tsv"), sep="\t").set_index("gene")
     acc = pd.read_csv(ctx.need("assembly/ingredients.csv")).query("kind == 'monomer'").set_index("ing_id").uniprot.to_dict()
+    cpx = ctx.path("assembly/inventory_v0_complexed.tsv")
+    if os.path.exists(cpx):                              # every gene (genes fully in assemblies have no monomer row)
+        G = pd.read_csv(cpx, sep="\t", usecols=["gene", "uniprot"], dtype=str, keep_default_na=False)
+        acc = {**dict(zip(G.gene, G.uniprot)), **{k: v for k, v in acc.items() if isinstance(v, str) and v}}
     mass = B.mass_da.to_dict()
 
-    def sfrac(genes, stoich):
+    def mfrac(genes, stoich, flag):
         gs = str(genes).split(";"); ss = [float(x) for x in str(stoich).split(";")]
         tot = _lsum(mass.get(g, 0.0) * s for g, s in zip(gs, ss)) or 1.0
-        return round(_lsum(mass.get(g, 0.0) * s for g, s in zip(gs, ss) if sig.get(acc.get(g, ""), False)) / tot, 3)
+        return round(_lsum(mass.get(g, 0.0) * s for g, s in zip(gs, ss) if flag.get(acc.get(g, ""), False)) / tot, 3)
+
+    def sfrac(genes, stoich):
+        return mfrac(genes, stoich, sig)
     out = pd.DataFrame(dict(
         ing_id=I.ing_id, kind=I.kind.replace({"monomer": "protein"}), genes=I.genes, stoich=I.stoich.astype(str),
         copies=I.copies_per_cell.astype(float), mass_da=I.mass_da.astype(float), comp_weights=I.comp_weights.astype(str),
         transmembrane=(I.n_tm.fillna(0) > 0) | (I.membrane.fillna("").astype(str) != ""), n_tm=I.n_tm.fillna(0).astype(int),
         struct_src=I.struct_src, uniprot=I.uniprot.fillna("").astype(str),
-        signal_frac=[sfrac(g, s) for g, s in zip(I.genes, I.stoich)], mito_om_frac=0.0))
+        signal_frac=[sfrac(g, s) for g, s in zip(I.genes, I.stoich)],
+        mito_om_frac=[mfrac(g, s, om) for g, s in zip(I.genes, I.stoich)]))
     out["mass_pg"] = out.copies * out.mass_da / schema.AVOGADRO * 1e12
+    ctx.say(f"assembly.unified: mito_om_frac >= 0.5 for {int((out.mito_om_frac >= 0.5).sum())} species, signal_frac >= 0.5 for "
+            f"{int((out.signal_frac >= 0.5).sum())}")
     ctx.say(f"assembly.unified: {len(out)} species, {out.copies.sum():,.0f} copies, {out.mass_pg.sum():.4f} pg; struct_src "
             + str(out.struct_src.str.split(":").str[0].value_counts().to_dict()))
     return out[schema.PACK_TABLE]
