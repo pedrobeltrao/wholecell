@@ -1268,7 +1268,8 @@ def ingredient_table(st):
                          copies_per_cell=a["copies"], comp_weights=json.dumps(a["comp_weights"]), mass_da=a["mass_da"],
                          pdb=a.get("pdb", "") or "", membrane=a.get("membrane", "") or "", oligomer_n=1, uniprot="",
                          n_tm=int(a.get("n_tm", 0)), struct_src=a["struct_src"], chain_map=a.get("chain_map", "") or "",
-                         cpx=a.get("cpx", ""), step=a.get("step", ""), rule=a.get("rule", "")))
+                         cpx=a.get("cpx", ""), step=a.get("step", ""), rule=a.get("rule", ""),
+                         subunits=json.dumps(a["sub"])))     # {gene: stoich}: unambiguous (yeast names like 'HHT1; HHT2')
     for r in st.df.itertuples():
         c = st.free.get(r.gene, 0.0)
         if c <= 0:
@@ -1276,7 +1277,8 @@ def ingredient_table(st):
         rows.append(dict(ing_id=r.gene, label=r.name, kind="monomer", genes=r.gene, stoich="1", n_subunit_types=1,
                          copies_per_cell=c, comp_weights=json.dumps(st.w[r.gene]), mass_da=float(r.mass_da), pdb="",
                          membrane="", oligomer_n=r.oligomer_n, uniprot=r.uniprot, n_tm=int(st.ntm.get(r.gene, 0)),
-                         struct_src=f"afdb_monomer:{r.uniprot}", chain_map="", cpx="", step="", rule=""))
+                         struct_src=f"afdb_monomer:{r.uniprot}", chain_map="", cpx="", step="", rule="",
+                         subunits=json.dumps({r.gene: 1.0})))
     return pd.DataFrame(rows)
 
 

@@ -94,7 +94,12 @@ def main(cell, run, out):
                     s = 1.0
                 use[g] = use.get(g, 0.0) + r.copies_per_cell * s
         return pd.Series(use)
-    newu = per_gene(I, stoich=True)
+    newu = pd.Series(dtype=float)
+    acc_ = {}
+    for c_, sj in zip(I.copies_per_cell, I.subunits):
+        for g, k in json.loads(sj).items():
+            acc_[g] = acc_.get(g, 0.0) + c_ * k
+    newu = pd.Series(acc_)
     inv = B.set_index("gene")
     over = (newu.reindex(inv.index).fillna(0) - inv.inventory).clip(lower=0)
     logged_raise = inv.raised
