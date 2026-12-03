@@ -146,8 +146,9 @@ def _pdb(job):
             p = p2 if os.path.exists(p2) else None
         if p is None:
             return ident, None, dict(status="no_model", note=f"{pdb}-assembly{asm}.cif.gz not in the cache")
+        af = U.af_chain_reader(_G["tar"], _G["idx"]) if _G.get("tar") and _G.get("idx") else None   # tm_graft
         e, info = U.build_pdb_assembly(p, pdb, chain_map, _G["feats"], _G["sifts"], P=_G["P"], ident=ident,
-                                       keep_nucleic=keep_nuc, orient=orient)
+                                       keep_nucleic=keep_nuc, orient=orient, af_model=af)
         if e is None:
             return ident, None, dict(status=info.get("status", "error"), note=json.dumps(info.get("orient", info))[:300])
         return ident, e, dict(status="built", note="")
@@ -185,9 +186,11 @@ def build_af_complexes(rows, dirs, feats, P=U.PRESET, nproc=16, lib=None):
     return lib, run_jobs(_cplx, rows, nproc, lib, "AF complexes")
 
 
-def build_pdb(rows, pdb_dir, sifts_df, feats, P=U.PRESET, nproc=16, lib=None):
-    """rows: [(entry id, pdb, assembly, {chain: acc}, keep_nucleic, orient)]"""
+def build_pdb(rows, pdb_dir, sifts_df, feats, P=U.PRESET, nproc=16, lib=None, tar=None, idx=None):
+    """rows: [(entry id, pdb, assembly, {chain: acc}, keep_nucleic, orient)]; tar / idx: AFDB monomers for TM grafting"""
     _G.update(pdb_dir=pdb_dir, sifts=sifts_df, feats=feats, P=P)
+    if tar is not None:
+        _G.update(tar=tar, idx=idx)
     lib = lib or U.PackedLib()
     return lib, run_jobs(_pdb, rows, nproc, lib, "PDB assemblies")
 
@@ -278,7 +281,7 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
                          usecols=["PDB", "CHAIN", "SP_PRIMARY", "RES_BEG", "RES_END", "SP_BEG"], dtype=str)
         sf = sf[sf.PDB.isin({p[1].lower() for p in pdbs})]
         dedup = {p[0]: p for p in pdbs}
-        _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib)
+        _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib, tar=tar, idx=idx)
         status.update(s3)
     for eid, v in curated:
         f = os.path.join(_path(cfg, bdir, uc["curated"]), f"{v}.npz")

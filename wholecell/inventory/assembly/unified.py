@@ -598,6 +598,8 @@ def af_table(st, key, kind):
     if md:
         d = st.frozen(f"{key}_models")
         have = {f.split(".")[0] for f in os.listdir(d)}
+        if st.inputs.get("afdb_models_extra"):          # models fetched later (the AFDB entries a new selection needs)
+            have |= {f.split(".")[0] for f in os.listdir(st.frozen("afdb_models_extra"))}
         out["local"] = out.model.isin(have)
     else:
         out["local"] = np.nan
@@ -606,8 +608,11 @@ def af_table(st, key, kind):
 
 def af_passes(st, r, annotated=False):
     """AFDB quality gate (one for both cells): AFDB flag (max ipSAE >= ipsae_min and max pDockQ2 >= pdockq2_min) and
-    ipTM >= iptm_min; an annotated dimer (PDB / UniProt state 2) only needs ipTM >= iptm_min"""
+    ipTM >= iptm_min; an annotated dimer (PDB / UniProt state 2) only needs ipTM >= iptm_min. A pair whose model file is
+    not available (af_table `local` False: inputs.<table>_models + afdb_models_extra) does not pass."""
     q = st.o["af_quality"]
+    if getattr(r, "local", np.nan) is False or (isinstance(getattr(r, "local", None), (bool, np.bool_)) and not r.local):
+        return False                                    # no model file (AFDB 404): the pair cannot be built
     if annotated:
         return r.iptm >= q["iptm_min"]
     return r.ipsae >= q["ipsae_min"] and r.pdockq2 >= q["pdockq2_min"] and r.iptm >= q["iptm_min"]

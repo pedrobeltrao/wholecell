@@ -261,7 +261,7 @@ def _check_unified_steps(o, steps, name):
 # pools: unified (unified.py): inputs required, inputs optional, data optional
 NEEDS_UNIFIED = (["protein_table", "copies_table", "complex_portal", "afdb_heterodimers", "afdb_homodimers"],
                  ["rcsb_cache", "sifts", "pdb_assemblies", "pdb_resolution", "uniprot_features", "uniprot_full",
-                  "uniprot_reviewed", "string_links", "intact_pairs", "paralog_pairs", "proteome_fasta", "af_pdb_interface", "pdb_assemblies_extra",
+                  "uniprot_reviewed", "string_links", "intact_pairs", "paralog_pairs", "proteome_fasta", "af_pdb_interface", "pdb_assemblies_extra", "afdb_models_extra",
                   "afdb_heterodimers_models", "afdb_homodimers_models"],
                  ["curated_machines", "curated_machine_subunits", "shared_subunits", "structure_overrides",
                   "free_pool_caps", "free_pool_cap_exceptions", "under_detected", "histone_classes", "monomeric_families",

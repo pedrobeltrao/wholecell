@@ -6,6 +6,15 @@
 # (membrane orientability of complexes / dimers / oligomers; library entries of the plugin machines); the pack table
 # builder assembly.unified replaces yeast.x5_ingredients (struct_src per row, B4).
 frozen_inputs:
+  next_afdb_yeast_tar:
+    path: "{data_root}/data/inputs_cache/afdb_v6/UP000002311_559292_YEAST_v6.tar"
+    md5: ce6128f5839d98b3a98bf1e7e0a00dab
+    why: "AlphaFold DB v6 yeast proteome (TM grafting onto PDB assemblies in the structure hook; = nx_afdb_yeast_tar)"
+    kind: structures
+  next_afdb_yeast_tar_index:
+    path: "{data_root}/data/inputs_cache/afdb_v6/afdb_yeast_v6_tar_index.json"
+    md5: 039fbeab82f35b6d3be2a8ac20287c11
+    why: "accession -> (offset, size) of the F1 model"
   next_uniprot_features_yeast:
     path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_yeast_features.tsv.gz"
     md5: 74697a7ec688a7009b2e9b7c2a76a2a4
@@ -69,6 +78,8 @@ inventory:
         afdb_dimer_dirs: ["{yeast_root}/inputs/afdb_yeast_dimers/homodimers", "{yeast_root}/inputs/afdb_yeast_dimers/heterodimers"]
         pdb_dir: yeast_pdb_cache
         pdb_dirs_extra: [next_yeast_pdb_extra]
+        afdb_tar: next_afdb_yeast_tar               # tm_graft (part C)
+        afdb_tar_index: next_afdb_yeast_tar_index
         sifts: next_sifts
         out: build:inventory/assembly/structures
       engine:                            # = assembly_steps.engine of config/cells/yeast.yaml (the build's engine/ layout)
