@@ -79,12 +79,10 @@ class P:
         return self.kw.get("pack_table") or self.pc.get("dev_pack_table") or os.path.join(self.bdir, "inventory", "pack_table.tsv")
 
     def library(self):
-        """{species: npz path} from <bdir>/library/library_manifest.tsv (npz entries only)"""
-        import pandas as pd
-        f = os.path.join(self.bdir, "library", "library_manifest.tsv")
-        L = pd.read_csv(f, sep="\t")
-        L = L[L.path.str.endswith(".npz")]
-        return dict(zip(L.species, L.path))
+        """{species: library reference} (wholecell.library.access): <bdir>/library/library_manifest.tsv (npz entries
+        only), or the packed library of a unified build (library/packed/); open a reference with access.load"""
+        from wholecell.library import access
+        return access.manifest(self.bdir)
 
     def preplaced(self):
         f = os.path.join(self.bdir, "preplaced", "preplaced_manifest.json")
@@ -440,7 +438,7 @@ def step_counts(cfg, bdir, kw):
             led.add("no_structure", r.ing_id, r.copies, r.mass_da, bool(why), why or "no library entry (see library/species_ledger.tsv)")
         I = I[I.ing_id.isin(set(LIB)) & (I.copies > 0)].reset_index(drop=True)
     ledger = led.write(total_pg)
-    memb = np.array([("membrane" in np.load(LIB[i]).files) for i in I.ing_id])
+    memb = np.array([("membrane" in _lload(LIB[i]).files) for i in I.ing_id])
     cvol = {r: float(M[r].sum()) for r, _ in VOL_REG}
     carea = {m: float(M["mem_" + m].sum()) for m, _ in MEM_REG}
     fac = _area_factors(p, g, carea)
@@ -796,11 +794,17 @@ def step_index(cfg, bdir, kw):
 
 
 # ------------------------------------------------------------------ packing
+def _lload(r):
+    """a library reference of P.library(): np.load of a per-file npz, or the packed entry (wholecell.library.access)"""
+    from wholecell.library import access
+    return access.load(r)
+
+
 def _tree(i, LIB, shapes=None):
     """collision sphere tree (centres, radii) of species i: the library's own tree, or its packing shape (pack.shapes)"""
     if shapes is not None and i in shapes:
         return shapes[i]
-    z = np.load(LIB[i])
+    z = _lload(LIB[i])
     return z["st_c"].astype(np.float64), z["st_r"].astype(np.float64)
 
 
@@ -862,7 +866,8 @@ def _shapes(p, sw, ids):
     z = np.load(f, allow_pickle=True)
     pos = {str(i): k for k, i in enumerate(z["ids"])}
     off, C, R, sig = z["off"], z["C"], z["R"], z["sig"]
-    man = pd.read_csv(os.path.join(p.bdir, "library", "library_manifest.tsv"), sep="\t")
+    mf = os.path.join(p.bdir, "library", "library_manifest.tsv")
+    man = pd.read_csv(mf, sep="\t") if os.path.exists(mf) else pd.DataFrame(columns=["species"])   # packed library: no md5
     md5 = dict(zip(man.species, man.md5)) if "md5" in man.columns else {}
     LIB, d = _shapes_library(p, sw)
     if d:                                  # the files the trees were made from (and the packer reads): the manifest md5
@@ -873,7 +878,7 @@ def _shapes(p, sw, ids):
         if k is None:
             if i not in LIB:
                 missing.append(i); continue
-            with np.load(LIB[i]) as zz:
+            with _lload(LIB[i]) as zz:
                 (missing if ("beads" in zz.files and len(zz["beads"])) else nolib).append(i)
             continue
         if i in LIB:

@@ -194,10 +194,9 @@ def _drop_entry(dj, jpath, cfg=None):
 
 
 def _library(bdir):
-    import pandas as pd
-    L = pd.read_csv(os.path.join(bdir, "library", "library_manifest.tsv"), sep="\t")
-    L = L[L.path.str.endswith(".npz")]
-    return dict(zip(L.species, L.path))
+    """{species: library reference} (library_manifest.tsv, or the packed library: wholecell.library.access)"""
+    from wholecell.library import access
+    return access.manifest(bdir)
 
 
 def package_id(cfg, bdir):

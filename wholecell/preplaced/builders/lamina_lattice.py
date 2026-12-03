@@ -24,6 +24,7 @@ import time
 import numpy as np
 from scipy.spatial import cKDTree
 
+from wholecell.library import access
 from wholecell.registry import register
 
 DEFAULTS = dict(genes=["LMNB1", "LMNB2", "LMNA"], inventory_key="lamina", patch_nm=500.0, pore_x_nm=80.0,
@@ -36,7 +37,7 @@ DEFAULTS = dict(genes=["LMNB1", "LMNB2", "LMNA"], inventory_key="lamina", patch_
 def frames(names, LIB):
     out = {}
     for n in names:
-        z = np.load(LIB[n]); c = z["st_c"].astype(np.float64); r = z["st_r"].astype(np.float64)
+        z = access.load(LIB[n]); c = z["st_c"].astype(np.float64); r = z["st_r"].astype(np.float64)
         w = r ** 3; m = (c * w[:, None]).sum(0) / w.sum(); X = c - m
         _, U = np.linalg.eigh((X * w[:, None]).T @ X); U = U[:, [2, 1, 0]]
         if np.linalg.det(U) < 0: U[:, 2] *= -1
@@ -149,7 +150,7 @@ def build(geom, LIB, chrom, ing, ne_mesh, out_dir, seed, params, chrom_name="chr
     # chromatin: instances near the INM; capsule (rod axis +-(hl - inset), radius ht) vs bounding sphere
     ch = np.load(chrom); cid = list(ch["lib_ids"]); cbr = []
     for l in cid:
-        zl = np.load(LIB[l]); cbr.append(float((np.linalg.norm(zl["st_c"], axis=1) + zl["st_r"]).max()))
+        zl = access.load(LIB[l]); cbr.append(float((np.linalg.norm(zl["st_c"], axis=1) + zl["st_r"]).max()))
     cbr = np.array(cbr)
     cp = ch["pos"].astype(np.float64); sel = np.zeros(len(cp), bool)
     lo, hi = P.min(0) - 50, P.max(0) + 50

@@ -342,8 +342,10 @@ def build_sources(cfg, bdir, lib_dir, log=print):
     if pc.get("linker_dna", True) and "linker_dna" not in skip:
         ends = None
         def _ends(lib_name):
-            p = os.path.join(lib_dir, f"{lib_name}.npz")
-            z = np.load(p)
+            from wholecell.library import access
+            z = access.load_named(lib_dir, lib_name)     # folder or packed library
+            if z is None:
+                raise FileNotFoundError(f"library entry {lib_name} not in {lib_dir}")
             return nucleosome_ends(z["beads"], z["kind"])
         lib_ids = None
         lp = os.path.join(bdir, "preplaced", "serial", "lib_ids.npy")

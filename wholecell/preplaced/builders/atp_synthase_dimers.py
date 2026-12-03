@@ -66,6 +66,7 @@ import json
 
 import numpy as np
 
+from wholecell.library import access
 from wholecell.preplaced import kern
 from wholecell.registry import register
 
@@ -195,7 +196,7 @@ def place_prims(ctx, n_max, seed, params, log=print):
     li = int(np.where(lp["ids"] == lib_id)[0][0])
     s0, s1 = lp["st_off"][li], lp["st_off"][li + 1]
     stc, str_ = lp["STC"][s0:s1], lp["STR"][s0:s1]
-    z = np.load(ctx.lib_path(lib_id)); B = z["beads"].astype(np.float64); tm = z["tm"].astype(bool)
+    z = access.load(ctx.lib_path(lib_id)); B = z["beads"].astype(np.float64); tm = z["tm"].astype(bool)
     G = cell.G; glo = np.full(3, -G[0] - 10.0); ghi = -glo
     a = cell.args(glo, ghi, margin=50.0)
     cap = int(n_max * len(str_) * 1.1) + 1000
@@ -523,7 +524,7 @@ def place_lamellae(ctx, n_max, seed, params, log=print, cells=None):
     p3 = K.p3
     rng = np.random.default_rng(seed)
     mono = params.get("monomer", "CPX-6151")
-    z = np.load(ctx.lib_path(mono)); L = z["beads"].astype(np.float64)
+    z = access.load(ctx.lib_path(mono)); L = z["beads"].astype(np.float64)
     tm = np.abs(L[:, 2]) < float(params.get("tm_slab_nm", 2.0))      # TM residues: the membrane slab of the library frame
     poses, dinfo = dimer_model(L, tm, params, log=log)
     B = np.concatenate([L @ R.T + t for R, t in poses]); TM = np.r_[tm, tm]

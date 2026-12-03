@@ -12,6 +12,8 @@
   test_tm_cleaved            a TRANSMEM segment inside a cleaved GPI propeptide is dropped (soluble entry)
   test_packed_roundtrip      PackedLib write / load_packed / pack trees layout
   test_hook_and_mode         core_structures assembly hook registered; library.mode unified dispatches
+  test_access_packed         wholecell.library.access: packed library of a build (manifest of packed references, species
+                             ledger names, np.load-style entries, folder-style load_named) and per-file builds unchanged
 """
 import os
 import sys
@@ -151,6 +153,40 @@ def test_hook_and_mode():
         stage.run({"library": {"mode": "nope"}}, "/nonexistent")
     except ValueError as e:
         assert "'unified'" in str(e)
+
+
+def test_access_packed():
+    import pandas as pd
+    from wholecell.library import access
+    lib = U.PackedLib()
+    for i, kw in enumerate([dict(), dict(n_dis=30)]):
+        txt, f = _monomer(seed=i, **kw)
+        e, _ = U.build_monomer(f"P{i}", txt, "m.pdb", f)
+        lib.add(e)
+    with tempfile.TemporaryDirectory() as b:
+        out = os.path.join(b, "library", "packed")
+        os.makedirs(out)
+        lib.write(os.path.join(out, "library"))
+        pd.DataFrame(dict(ing_id=["GENE0", "GENE1", "GONE"], entry=["P0", "P1", "PX"], status=["built", "built", "no_model"])
+                     ).to_csv(os.path.join(out, "species_ledger.tsv"), sep="\t", index=False)
+        M = access.manifest(b)                            # no manifest yet: the packed library itself
+        assert set(M) == {"GENE0", "GENE1", "P0", "P1"}, M
+        z = access.load(M["GENE1"])
+        assert "membrane" not in z.files and "st_c" in z.files and str(z["src"]) == "afdb_monomer:P1"
+        for k in U.ARRAY_KEYS:
+            assert np.array_equal(z[k], lib.E["P1"]["arrays"][k]), k
+        assert access.write_manifest(b) == 4
+        assert access.manifest(b) == M                    # read back from library_manifest.tsv
+        d = access.lib_dir(b)
+        assert d.startswith("packed:") and access.load_named(d, "GENE0")["beads"].shape == lib.E["P0"]["arrays"]["beads"].shape
+        assert access.load_named(d, "GONE") is None
+        # per-file layout (v10 / v9 builds): paths of npz files, np.load
+        b2 = os.path.join(b, "old"); os.makedirs(os.path.join(b2, "library", "lib"))
+        f = os.path.join(b2, "library", "lib", "X.npz"); np.savez(f, beads=np.zeros((2, 3)), st_c=np.zeros((1, 3)), st_r=np.ones(1))
+        pd.DataFrame(dict(species=["X", "Y"], path=[f, os.path.join(b2, "Y.json")], md5=["", ""])).to_csv(
+            os.path.join(b2, "library", "library_manifest.tsv"), sep="\t", index=False)
+        assert access.manifest(b2) == {"X": f} and access.lib_dir(b2) is None
+        assert access.load(f)["st_r"].shape == (1,)
 
 
 if __name__ == "__main__":

@@ -120,6 +120,9 @@ class Inputs:
         fr = (self.cfg.get("library", {}) or {}).get("frozen")
         if not p and (self.cfg.get("library", {}) or {}).get("mode") == "build":    # built per build (yeast; Jurkat B3)
             p = os.path.join(self.bdir, "library", "lib")
+        if not p:                                       # unified build: the packed library (wholecell.library.access)
+            from wholecell.library import access
+            p = access.lib_dir(self.bdir)
         if not p and fr and fr in fi:
             p = fi[fr]["path"]
         if not p:
@@ -236,11 +239,11 @@ def flag(kw, name, default=False):
 
 # ----------------------------------------------------------------- structure library cache
 def _lib_one(args):
+    from wholecell.library import access
     lib_dir, name = args
-    f = os.path.join(lib_dir, f"{name}.npz")
-    if not os.path.exists(f):
+    z = access.load_named(lib_dir, name)            # <lib_dir>/<name>.npz, or the packed library ('packed:<prefix>')
+    if z is None:
         return name, None
-    z = np.load(f)
     stc = z["st_c"].astype(np.float32) if "st_c" in z.files else np.zeros((0, 3), np.float32)
     strr = z["st_r"].astype(np.float32) if "st_r" in z.files else np.zeros(0, np.float32)
     kind = z["kind"] if "kind" in z.files else np.zeros(len(z["beads"]), np.int8)

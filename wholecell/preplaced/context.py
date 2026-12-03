@@ -8,7 +8,7 @@ a cellgeom_v1 package with the core evaluator (Jurkat; every new cell). The yeas
   ctx.K        the evaluator's kernels (wholecell/preplaced/kern.py)
   ctx.lp       library pack of the types the builders place: ids, st_off, STC, STR, BR (the library's sphere trees,
                as the pack uses them: pack.shapes source library)
-  ctx.lib_path(id)   library npz of a species
+  ctx.lib_path(id)   library reference of a species (npz path or packed entry: open with wholecell.library.access.load)
   ctx.exp3     pools: one row per pack-table ingredient (lib_id = ing_id, region "all", expected = copies)
   ctx.seed(s)  integer seed of stream s (a string: wholecell.seeds stream of this build)
   ctx.obs      named obstacle sphere sets; context_params.obstacles adds frozen pre-placed layers (e.g. the
@@ -56,17 +56,21 @@ class CoreCell:
 
 
 def library_manifest(bdir):
-    import pandas as pd
-    L = pd.read_csv(os.path.join(bdir, "library", "library_manifest.tsv"), sep="\t")
-    L = L[L.path.str.endswith(".npz")]
-    return dict(zip(L.species, L.path))
+    """{species: library reference} (library_manifest.tsv, or the packed library: wholecell.library.access)"""
+    from wholecell.library import access
+    return access.manifest(bdir)
+
+
+def _lload(r):
+    from wholecell.library import access
+    return access.load(r)
 
 
 def libpack(ids, LIB):
     """library pack (as yeast wc3d.build_libpack with the library's own sphere trees)"""
     st_off = [0]; C, R, BR = [], [], []
     for i in ids:
-        z = np.load(LIB[i])
+        z = _lload(LIB[i])
         c = z["st_c"].astype(np.float64); r = z["st_r"].astype(np.float64)
         C.append(c); R.append(r); st_off.append(st_off[-1] + len(r))
         BR.append(float((np.linalg.norm(c, axis=1) + r).max()))

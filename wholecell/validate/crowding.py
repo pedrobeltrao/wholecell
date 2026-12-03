@@ -35,7 +35,11 @@ _LIB = [None]
 
 def lib_beads(lid):
     if lid not in _beads:
-        z = np.load(os.path.join(_LIB[0], f"{lid}.npz")); _beads[lid] = z["beads"].astype(np.float32)
+        from wholecell.library import access
+        z = access.load_named(_LIB[0], lid)
+        if z is None:
+            raise FileNotFoundError(f"library entry {lid} not in {_LIB[0]}")
+        _beads[lid] = z["beads"].astype(np.float32)
     return _beads[lid]
 
 

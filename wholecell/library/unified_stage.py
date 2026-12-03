@@ -6,6 +6,8 @@ species table, built by wholecell/library/unified.py and written PACKED into <bd
     species_ledger.tsv                every species row: status (built | orient_failed | no_model | error), struct_src,
                                       library entry id, class, notes
     library_meta.json                 inputs (md5), preset, counts, timing
+and <bdir>/library/library_manifest.tsv (species -> 'packed:<prefix>#<entry>' references; wholecell.library.access is the
+reader of the pack, pre-placed, validation and export stages).
 
 Config:
     library:
@@ -223,6 +225,9 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
     P = dict(U.PRESET); P.update(uc.get("params") or {})
     out = os.path.join(bdir, "library", "packed")
     if os.path.exists(os.path.join(out, "library_meta.json")):
+        from . import access
+        if not access.has_manifest(bdir):
+            access.write_manifest(bdir)
         print("unified library exists, step skipped", flush=True)
         return
     os.makedirs(out, exist_ok=True)
@@ -305,7 +310,9 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
                         for k in ("species", "afdb_tar", "features", "sifts") if uc.get(k)},
                 entries=len(lib), status=L.status.value_counts().to_dict(), time_s=round(time.time() - t0, 1))
     json.dump(meta, open(os.path.join(out, "library_meta.json"), "w"), indent=1)
-    log(f"unified library: {len(lib)} entries, {meta['status']}, {meta['time_s']} s")
+    from . import access                                 # the stage's declared output: references into the packed library
+    n = access.write_manifest(bdir)
+    log(f"unified library: {len(lib)} entries, {meta['status']}, {meta['time_s']} s; library_manifest.tsv {n} rows")
 
 
 # ------------------------------------------------------------------ CLI
