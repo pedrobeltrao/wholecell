@@ -69,6 +69,21 @@ def test_noise():
         assert cc.main([a, b]) == 1
 
 
+def test_rounded_max_shard_size():
+    with tempfile.TemporaryDirectory() as t:
+        a, b = _build(t, "20261125-x-s0-rebuild", 0), _build(t, "20261127-x-s0-rebuild", 0)
+        for root, size in ((a, 10.099), (b, 10.098)):
+            web = os.path.join(root, "export", "web")
+            os.makedirs(web, exist_ok=True)
+            json.dump({"max_shard_mb": size, "count_equal": True},
+                      open(os.path.join(web, "encode_check.json"), "w"))
+        assert cc.compare(a, b)["identical"]
+        assert not cc.compare(a, b, strict=True)["identical"]
+        json.dump({"max_shard_mb": 10.096, "count_equal": True},
+                  open(os.path.join(b, "export", "web", "encode_check.json"), "w"))
+        assert "export/web/encode_check.json" in cc.compare(a, b)["differ"]
+
+
 def test_moved_build():
     with tempfile.TemporaryDirectory() as t:
         a, b = _build(t, "20261125-x-s0-rebuild", 0), _build(t, "20261127-x-s0-rebuild", 0)
