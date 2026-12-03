@@ -13,6 +13,8 @@ What is ignored, and why (every rule is listed here, nothing else is normalised)
   - the build id, build folder and code commit wherever they appear in text (replaced by placeholders);
   - wall-clock fields: JSON keys in TIME_KEYS, TSV columns in TIME_COLUMNS, the last column of pack/pack_log.tsv
     (whose rows are also sorted: they are written in worker completion order);
+  - in non-strict mode only, export/web/encode_check.json max_shard_mb may differ by up to 0.001 MB because it is
+    rounded to 0.001 MB and records the largest encoded shard; all other fields remain exact;
   - YCT2 tiles (docs/reference/tile_format_v2.md): header word 15 = build_tag (bytes 60-63 of each tile), and in
     tiles/index.json the build_tag and the per-tile offset / gzip size / crc32 that follow from it;
   - renamed stages (A0c, "prepass" -> "preplaced"): a build made before a rename is compared with a newer one through
@@ -52,7 +54,7 @@ from wholecell.build import LEGACY_NAMES, legacy_rel  # noqa: E402
 ALIAS_TEXT = sorted(LEGACY_NAMES.items(), key=lambda kv: len(kv[0]), reverse=True)   # longest first
 
 SKIP_DIRS = {"logs", "_code", ".snakemake", "_smk"}
-SKIP_FILES = {"snakemake.log", "launch.log", "BUILD_STAMP.json", "MANIFEST.tsv", "MANIFEST.sha256"}
+SKIP_FILES = {"exit.status", "snakemake.log", "launch.log", "BUILD_STAMP.json", "MANIFEST.tsv", "MANIFEST.sha256"}
 TIME_KEYS = {"seconds", "finished", "started", "wall_s", "elapsed_s", "stamp_sha256", "created", "build_tag"}
 TIME_COLUMNS = {"s", "seconds", "wall_s", "elapsed_s"}
 YCT2_TAG_BYTES = slice(60, 64)          # header word 15 (u32 little endian) = first 4 bytes of sha256(build_id)
@@ -169,6 +171,18 @@ def norm_json(path, ident, strict=True, text=None):
     return obj
 
 
+def equal_json(a, b, strict=False, key=None):
+    """Compare normalized JSON, allowing only the rounded non-strict shard-size diagnostic."""
+    if (not strict and key == "max_shard_mb" and isinstance(a, (int, float)) and not isinstance(a, bool)
+            and isinstance(b, (int, float)) and not isinstance(b, bool)):
+        return abs(a - b) <= 0.001000000001
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(equal_json(a[k], b[k], strict, k) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(equal_json(x, y, strict) for x, y in zip(a, b))
+    return a == b
+
+
 def norm_tsv(path, ident, text=None):
     rows = [ln.split("\t") for ln in norm_text(open(path).read() if text is None else text, ident).splitlines()]
     if path.endswith(os.path.join("pack", "pack_log.tsv")):          # no header; last column = seconds;
@@ -227,7 +241,7 @@ def same_gz(pa, pb, inner, ida, idb):
         return True, "gzip content"
     ta, tb = b"".join(da).decode(errors="replace"), b"".join(db).decode(errors="replace")
     if inner == ".json":
-        return norm_json(pa[:-3], ida, False, ta) == norm_json(pb[:-3], idb, False, tb), "gzip json content"
+        return equal_json(norm_json(pa[:-3], ida, False, ta), norm_json(pb[:-3], idb, False, tb), False), "gzip json content"
     if inner in TEXT_EXT:
         return norm_tsv(pa[:-3], ida, ta) == norm_tsv(pb[:-3], idb, tb), "gzip text content"
     return False, "gzip content differs"
@@ -244,7 +258,7 @@ def compare_file(rel, a, b, ida, idb, rel_b=None, strict=False, fa=(), fb=()):
     ext = os.path.splitext(rel)[1]
     try:
         if ext == ".json":
-            return norm_json(pa, ida, strict) == norm_json(pb, idb, strict), "json content"
+            return equal_json(norm_json(pa, ida, strict), norm_json(pb, idb, strict), strict), "json content"
         if ext in TEXT_EXT:
             return norm_tsv(pa, ida) == norm_tsv(pb, idb), "text content"
         if ext == ".npz":
