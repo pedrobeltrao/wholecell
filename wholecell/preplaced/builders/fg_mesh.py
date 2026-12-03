@@ -17,6 +17,7 @@ import os
 
 import numpy as np
 
+from wholecell.library import access
 from wholecell.registry import register
 
 # origin: yeast pipeline/fg_mesh.py constants @ e3b7448
@@ -28,8 +29,9 @@ MAX_REACH = 60.0
 
 def anchors(ctx, npc_lib="NPC"):
     """per FG chain of the NPC library entry: anchor point, inward direction, residues to add (library frame)"""
-    p = os.path.join(os.path.dirname(ctx.lib_path(npc_lib)), f"{npc_lib}_fg_anchors.npz")
-    if os.path.exists(p):
+    r = ctx.lib_path(npc_lib)                               # a packed library has no library-side files
+    p = None if access.is_packed(r) else os.path.join(os.path.dirname(r), f"{npc_lib}_fg_anchors.npz")
+    if p is not None and os.path.exists(p):
         z = np.load(p)
         return z["pos"], z["dir"], z["n"], z["gene"]
     if getattr(ctx, "_mod", None) is not None:          # yeast: the library-side cache builder (7N9F)

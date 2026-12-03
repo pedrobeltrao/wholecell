@@ -1,0 +1,150 @@
+# Next build (Jurkat v11): the stages downstream of the library read the PACKED library (library.mode unified;
+# wholecell/library/access.py). Fragment of config/cells/jurkat_next.yaml (wholecell.config `fragments:`; dicts merged
+# key by key, lists replaced: preplaced.serial.builders / exports below are the jurkat.yaml lists with two changes).
+#
+# Library ids of the pre-placed stage (2026-12-03, consumers wiring; compared with structures_v2/jurkat and
+# assembly_v4_cd247):
+#   same id in the unified library: NPC, RIBO80S, NUCLEOSOME (curated v10 entries, identical beads), CPX-6151 (now
+#     pdb:8h9s, built in this build; the ATP synthase builder makes its dimer from it), H1-*, CTCF, LMNB1/LMNB2/LMNA
+#     (AF monomers of the unified library: same model, bead sets / frames within ~1 nm of v10)
+#   NOT species of the unified library: MT_TUBA1B-TUBB4B, F_ACTB (lattice templates of the MT builder and of the frozen
+#     v7 cytoskeleton) and CPX-2387, CPX-5989, CPX-5991 (Pol II 6drd and cohesin STAG1/STAG2 of the frozen chromatin
+#     rep5; assembly_v4 has Pol II as CPX-7481 and no cohesin complex): library TEMPLATE entries below
+#     (library.unified.templates: curated copies of the v10 files, no copies): the pack, validation and export of the
+#     pre-placed instances read them from the packed library. The chromatin consumption of CPX-2387 / CPX-5989 /
+#     CPX-5991 has no pack-table row (not deducted: ~27k Pol II / cohesin copies on top of the assembly's).
+# Changes here:
+#   microtubules: lattice json from the frozen v7 library folder (a packed library holds no side files next to its
+#     entries); consumption on the assembly species TUBA1B_TUBB4B_het (v10 ingredient TUBA1B-TUBB4B)
+#   cytoskeleton_rest: frozen-subset consumption on TUBA1B_TUBB4B_het / ACTB
+#   validate.loc_compare.preplaced_ingredient: MT_TUBA1B-TUBB4B -> TUBA1B_TUBB4B_het
+# Unchanged and fine on a packed library: polysome channel / disome (repo files, RIBO80S frame = v10 curated entry),
+# validate.lib_dir (unset: common.Inputs uses access.lib_dir -> the packed library), export (library cache via access).
+library:
+  unified:
+    # pre-placed TEMPLATE entries (library.unified.templates: curated:<id> copies from library.unified.curated =
+    # nx_curated_v10_lib, no copies): the MT lattice unit and F-actin subunit of the frozen v7 cytoskeleton + MT builder,
+    # and the three complexes of the frozen chromatin rep5 that the unified assembly does not have
+    templates: [MT_TUBA1B-TUBB4B, F_ACTB, CPX-2387, CPX-5989, CPX-5991]
+preplaced:
+  serial:
+    builders:
+    - name: npc
+      builder: core.npc_pores
+      params:
+        lib_id: NPC
+        seed: preplaced.npc
+        n_pores: 2696
+        drop_frozen: [centrioles, actin]
+    - name: microtubules
+      builder: core.microtubules
+      params:
+        tracks: traced
+        layer: mt_traces
+        lib: MT_TUBA1B-TUBB4B
+        ingredient: TUBA1B_TUBB4B_het
+        seed: preplaced.microtubules
+        obstacles: [npc, centrioles]
+        labels: [cytosol]
+        obstacle_shape: bounding
+        lattice: frozen:lib_structures_v7/MT_TUBA1B-TUBB4B_lattice.json
+    - name: atp_synthase
+      builder: core.atp_synthase_dimers
+      params:
+        rims: lamellae
+        monomer: CPX-6151
+        seed: preplaced.atp_synthase
+        dimer_angle_deg: 84.0
+        rim_radius_nm: 8.8
+        tm_tol_nm: 4.5
+        rho_nm: [10, 9, 11, 8, 12, 7, 13, 6.5]
+        rim_sampling: rows
+        seeds_per_cell: 1.0
+        trace_step_nm: 2.0
+        spacing_nm: 12.0
+        tilt_deg: [0, -10, 10, -20, 20]
+        obstacles: [npc]
+        min_placed_frac: 0.5
+    - name: mtdna
+      builder: core.mtdna_nucleoids
+      params:
+        sites: matrix
+        seed: preplaced.mtdna
+        genomes: 1000
+        genomes_per_nucleoid: 1.4
+        genome_kb: 16.569
+        min_gap_nm: 500.0
+        obstacles: [atp]
+    - name: polysomes
+      builder: core.polysomes
+      params:
+        seed: preplaced.polysomes
+        transcripts_seed: preplaced.polysomes.transcripts
+        ribosome: RIBO80S
+        pool_region: null
+        polysome_fraction: 0.7
+        channel: repo:plugins/jurkat/data/preplaced/RIBO80S_mrna_channel.npy
+        disome: repo:plugins/jurkat/data/preplaced/RIBO80S_disome_6I7O.npy
+        transcripts:
+          table: jurkat.mrna_table
+          npz: pre_mrna_v1
+          kinds: [0, 1]
+          occupancy: 0.79
+          max_ribo: 40
+        obstacles: [npc, mt_all, centrioles, actin]
+        start_radius_slot: 0
+        mrna_step_nm: 3.0
+        linker_nt_mean: 150.0
+        walk: {candidates: 40, rounds: 29, pick: compact, orient_cone: 0.7854}
+        point_priors:
+          table: val_ribo_em
+          filter_eq: {cell2: 1}
+          filter_not_in:
+            cls: [2]
+          voxel_nm: [4.0, 4.0, 3.44]
+          class_col: cls
+          er_classes: [3, 4]
+          dedup_nm: 20.0
+          link_nm: 34.0
+          max_group: 40
+          nudge_nm: 10.0
+          prior_tries: 60
+          er_membrane: ER
+          er_tmax_nm: 45.0
+          seed: preplaced.polysomes.priors
+    - name: mrna
+      builder: core.mrna_threads
+      params:
+        seed: preplaced.mrna
+        ribosome: RIBO80S
+        nt_per_bead: 5
+        rac: false
+        ribosome_tree_per: 550
+        obstacles: [actin, centrioles, mt_all, npc, '@ribosomes', '@links', monosomes]
+    exports:
+    - {module: npc, group: npc}
+    - {module: microtubules, group: microtubules}
+    - {module: polysomes, group: polysomes}
+    - {module: atp_synthase, group: atp_synthase}
+    - module: cytoskeleton_rest
+      frozen_subset:
+        npz: pre_cytoskeleton_v7
+        key: kind
+        values: [0, 2]
+        lib_to_ingredient: {MT_TUBA1B-TUBB4B: TUBA1B_TUBB4B_het, F_ACTB: ACTB}
+    - module: mrna
+      beads:
+        pts: mrna_pts
+        offsets: mrna_off
+        radius: 1.0
+        extra: {kind: mrna_kind}
+    - module: mrna_nuclear
+      frozen_subset:
+        npz: pre_mrna_v1
+        key: kind
+        values: [2]
+    - module: mtdna
+      beads: {pts: mtdna_pts, offsets: mtdna_off, radius: 1.0}
+validate:
+  loc_compare:
+    preplaced_ingredient: {MT_TUBA1B-TUBB4B: TUBA1B_TUBB4B_het}

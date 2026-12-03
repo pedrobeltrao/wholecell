@@ -13,6 +13,11 @@ The numerical modules are the vendored engine's (plugins/yeast/engine/pipeline, 
 layout by assembly.engine_env (YC_* variables, before the first import). context_params.engine = {root, work, lib,
 pdb, code, inputs, seed} ("build:<rel>" = inside the build); YC_WORK must hold yc3d/{geometry.json, geometry_fields.npz, tile_measure.parquet} (stage 2)
 and results/inventory/{ingredients.csv, oligo_map.json, f_actin.json} (stage 1).
+
+context_params.pack_per: wc3d.PACK_PER for this run = residues per sphere of the library packs' trees (default: the
+engine's 15, cached in YC_WORK/yc3d/pack_trees_15.npz, = pack.shapes of yeast.yaml); 0 = the library entries' own trees
+(next build: the packed library's adaptive trees, written into engine/lib by yeast.engine_lib_packed; = pack.shapes
+source library). The vendored validation scripts (s4_validate) run in their own process with the engine's 15.
 """
 from __future__ import annotations
 
@@ -56,6 +61,8 @@ def context(cfg, bdir, params):
     cs.filament_model(); cs.tropomyosin_model(log=log); mt.model(); atp.model(log=log); eis.model(log=log); rac.build(log=log); nvj.model(log=log); amph.model(log=log)
     lib_ids = sorted(set(exp3[exp3.region.isin(t3.REGION_NAMES)].lib_id) | {"NPC", "nucleosome", cs.LIB_ID, cs.TPM_ID, atp.LIB_ID, *mt.LIB_IDS, *patches.LIB_IDS, *eis.LIB_IDS, rac.LIB_ID, nvj.LIB_ID, amph.LIB_ID}
                      | ({"ACT1"} if os.path.exists(f"{C.LIB}/ACT1.npz") else set()))
+    if params.get("pack_per") is not None:            # every library pack of this run (builders included) uses it
+        wc3d.PACK_PER = int(params["pack_per"])
     lp = wc3d.build_libpack(lib_ids)
     n_nuc = int(round(ing.set_index("ing_id").loc["nucleosome", "copies_per_cell"]))
     n_rnuc = rdna.nucleosomes_in_rdna() if "preribo_90S" in set(lp["ids"]) else 0

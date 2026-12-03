@@ -1,0 +1,7 @@
+# SMALL TEST BUILD of the yeast next build (yeast_next.yaml): the whole chain with the pack restricted to a few 500 nm
+# tiles (pack.subset; cytosol 80, nucleolus 215, mito 354 = pack-test tiles of the 500 nm grid). Proves the wiring.
+extends: yeast_next.yaml
+build:
+  allow_dirty: true
+pack:
+  subset: {tiles: [80, 215, 354]}

@@ -14,7 +14,10 @@ Config:
       mode: unified
       unified:
         preset: unified_v1             # wholecell.library.unified.PRESET (overrides: params: {...})
-        species: <TSV>                 # assembly contract (one row per species): ing_id, kind, genes, accs (';'), stoich,
+        assembly: <dir>                # default {build}/inventory/assembly: the assembly output (ingredients.csv +
+                                       # inventory_v0_complexed.tsv) -> <bdir>/library/species_unified.tsv
+                                       # (wholecell/library/species_table.py; the assembly contract is documented there)
+        species: <TSV>                 # instead of `assembly` (test builds): the builder's table (one row per species): ing_id, kind, genes, accs (';'), stoich,
                                        # struct_src = afdb_monomer:<acc> | afdb_complex:<modelEntityId> |
                                        # pdb:<id>[/<assembly>] | curated:<id>; chain_map (pdb: 'A=P12345,B=P67890', the
                                        # assembly file's author chain ids; copies 'A-2' follow 'A'); orient (pdb only:
@@ -23,12 +26,21 @@ Config:
         afdb_tar_index: <json>         # accession -> (offset, size) of the F1 model (built once if missing)
         afdb_fragment_index: <json>    # accession -> fragment models (proteins > 2,700 residues; stitched; built once)
         features: <frozen input>       # UniProt REST table (wholecell.library.unified.load_features)
-        afdb_complex_dirs: [<dir>, ...]  # AFDB complex models <modelEntityId>.cif.gz | .pdb (first hit wins)
+        afdb_complex_dirs: [<dir>, ...]  # AFDB complex models <modelEntityId>.cif.gz | .pdb (first hit wins); a frozen
+                                       # input name with a `manifest` contributes exactly the listed files, md5-checked
+                                       # when read (model_index); every file read is ledgered (species_ledger input_md5)
         pdb_dir: <RCSB assembly cache> # <ID>-assembly<N>.cif.gz
         pdb_dirs_extra: [<dir>, ...]   # further assembly folders (files fetched later), searched after pdb_dir
         sifts: <pdb_chain_uniprot.tsv.gz>
-        curated: <dir>                 # curated:<id> entries: <id>.npz in the library layout (copied in, beads only)
+        curated: <dir>                 # TRANSITION (until the assembly writes no curated rows): curated:<id> entries =
+                                       # <id>.npz of an old library folder (copied in, beads only)
+        templates: [<id>, ...]         # pre-placed templates that are not assembly species (no copies; e.g. Jurkat
+                                       # MT_TUBA1B-TUBB4B, F_ACTB): rows kind template, struct_src curated:<id>
         nproc: 16
+
+Reuse: library_meta.json records input_hash (input_hash(): species table content, builder parameters, resolved config,
+frozen-input checksums / manifests); an existing library is reused only for the same hash, otherwise the stage fails
+(write-once outputs: new build id).
 
 Monomers are keyed by accession (stable id across builds); assemblies by their struct_src identifier (AFDB model id,
 <pdb>[_<assembly>]). A species row points at its entry (species_ledger.tsv `entry`).
@@ -107,21 +119,60 @@ def _mono(job):
         return ident, None, dict(status="error", note=f"{type(ex).__name__}: {ex}"[:300])
 
 
+MODEL_EXT = (".cif.gz", ".cif", ".pdb", ".pdb.gz")
+
+
 def model_path(dirs, mid):
+    """first file <dir>/<mid><ext> of the folders (no manifest: the listing decides)"""
     for d in dirs:
-        for ext in (".cif.gz", ".cif", ".pdb", ".pdb.gz"):
+        for ext in MODEL_EXT:
             p = os.path.join(d, mid + ext)
             if os.path.exists(p):
                 return p
     return None
 
 
+def model_index(cfg, bdir, names):
+    """{model id: (path, md5)} of the AFDB complex-model folders `names` (frozen input names or paths), first folder
+    wins. A frozen input with a `manifest` (file, md5 [, bytes]) contributes exactly the files listed there (files
+    fetched later into the same folder are not read until the manifest is updated: frozen inputs); a folder without a
+    manifest contributes its listing (md5 None: computed when the file is read and written to the ledger)."""
+    from .build import _path
+    from .stage import read_manifest
+    fi = cfg.get("frozen_inputs") or {}
+    out = {}
+    for n in names:
+        d = _path(cfg, bdir, n)
+        man = (fi.get(n) or {}).get("manifest") if isinstance(n, str) else None
+        if man:
+            rows = [(r["file"], r["md5"]) for r in read_manifest(man)]
+        else:
+            rows = [(f, None) for f in sorted(os.listdir(d)) if f.endswith(MODEL_EXT)] if os.path.isdir(d) else []
+        for f, m in rows:
+            mid = next((f[:-len(e)] for e in MODEL_EXT if f.endswith(e)), None)
+            if mid is not None and mid not in out:
+                out[mid] = (os.path.join(d, f), m)
+    return out
+
+
+def _checked(path, md5):
+    """md5 of a file read by the builder; raises if it differs from the manifest's"""
+    m = _md5(path)
+    if md5 and m != md5:
+        raise ValueError(f"{os.path.basename(path)}: md5 {m} differs from the manifest ({md5})")
+    return m
+
+
 def _cplx(job):
     ident, mid, accs = job
     try:
-        p = model_path(_G["dirs"], mid)
+        if _G.get("models") is not None:
+            p, m5 = _G["models"].get(mid, (None, None))
+        else:
+            p, m5 = model_path(_G["dirs"], mid), None
         if p is None:
             return ident, None, dict(status="no_model", note=f"model {mid} not found")
+        m5 = _checked(p, m5)
         if p.endswith(".cif.gz") or p.endswith(".cif"):
             from .chains import afdb_chain_accs
             ca = afdb_chain_accs(p)
@@ -132,14 +183,14 @@ def _cplx(job):
                 accs = got                                # model's own chain order
         e, info = U.build_af_complex(p, accs, _G["feats"], P=_G["P"], ident=ident, model_id=mid)
         if e is None:
-            return ident, None, dict(status=info.get("status", "error"), note=json.dumps(info.get("orient", info))[:300])
-        return ident, e, dict(status="built", note="")
+            return ident, None, dict(status=info.get("status", "error"), note=json.dumps(info.get("orient", info))[:300], input_md5=m5)
+        return ident, e, dict(status="built", note="", input_md5=m5)
     except Exception as ex:  # noqa: BLE001
         return ident, None, dict(status="error", note=f"{type(ex).__name__}: {ex}"[:300])
 
 
 def _pdb(job):
-    ident, pdb, asm, chain_map, keep_nuc, orient = job
+    ident, pdb, asm, chain_map, match_copies, keep_nuc, orient = job
     try:
         p = None
         for d in [_G["pdb_dir"]] + list(_G.get("pdb_dirs_extra") or []):
@@ -150,12 +201,13 @@ def _pdb(job):
                 break
         if p is None:
             return ident, None, dict(status="no_model", note=f"{pdb}-assembly{asm}.cif.gz not in the cache")
+        m5 = _md5(p)                                      # shared append-only caches: the md5 of what was read is ledgered
         af = U.af_chain_reader(_G["tar"], _G["idx"]) if _G.get("tar") and _G.get("idx") else None   # tm_graft
         e, info = U.build_pdb_assembly(p, pdb, chain_map, _G["feats"], _G["sifts"], P=_G["P"], ident=ident,
-                                       keep_nucleic=keep_nuc, orient=orient, af_model=af)
+                                       keep_nucleic=keep_nuc, orient=orient, af_model=af, match_copies=match_copies)
         if e is None:
-            return ident, None, dict(status=info.get("status", "error"), note=json.dumps(info.get("orient", info))[:300])
-        return ident, e, dict(status="built", note="")
+            return ident, None, dict(status=info.get("status", "error"), note=json.dumps(info.get("orient", info))[:300], input_md5=m5)
+        return ident, e, dict(status="built", note="", input_md5=m5)
     except Exception as ex:  # noqa: BLE001
         return ident, None, dict(status="error", note=f"{type(ex).__name__}: {ex}"[:300])
 
@@ -183,15 +235,15 @@ def build_monomers(want, tar, idx, feats, P=U.PRESET, nproc=16, lib=None, fidx=N
     return lib, st
 
 
-def build_af_complexes(rows, dirs, feats, P=U.PRESET, nproc=16, lib=None):
-    """rows: [(entry id, modelEntityId, [acc per chain])]"""
-    _G.update(dirs=list(dirs), feats=feats, P=P)
+def build_af_complexes(rows, dirs, feats, P=U.PRESET, nproc=16, lib=None, models=None):
+    """rows: [(entry id, modelEntityId, [acc per chain])]; models: model_index() (else the folders' listing)"""
+    _G.update(dirs=list(dirs), feats=feats, P=P, models=models)
     lib = lib if lib is not None else U.PackedLib()   # an empty PackedLib is falsy (__len__)
     return lib, run_jobs(_cplx, rows, nproc, lib, "AF complexes")
 
 
 def build_pdb(rows, pdb_dir, sifts_df, feats, P=U.PRESET, nproc=16, lib=None, tar=None, idx=None, pdb_dirs_extra=()):
-    """rows: [(entry id, pdb, assembly, {chain: acc}, keep_nucleic, orient)]; tar / idx: AFDB monomers for TM grafting;
+    """rows: [(entry id, pdb, assembly, {chain: acc}, match_copies, keep_nucleic, orient)]; tar / idx: AFDB monomers for TM grafting;
     pdb_dirs_extra: further assembly-file folders searched after pdb_dir"""
     _G.update(pdb_dir=pdb_dir, sifts=sifts_df, feats=feats, P=P, pdb_dirs_extra=list(pdb_dirs_extra))
     if tar is not None:
@@ -225,6 +277,23 @@ def entry_id(kind, ident, asm=""):
     return ident
 
 
+def input_hash(cfg, bdir, uc, P, sp_file):
+    """sha256 of what the library is built from: the species table (content), the builder parameters, the
+    library.unified config with its paths resolved (nproc excluded: it never changes results) and the checksums /
+    manifests of the frozen inputs it names. Reuse of an existing library requires the same hash."""
+    from .build import _path
+    fi = cfg.get("frozen_inputs") or {}
+    names = [v for k, v in uc.items() if isinstance(v, str)] + [x for v in uc.values() if isinstance(v, list) for x in v]
+    frozen = {n: {k: fi[n].get(k) for k in ("path", "md5", "sha256", "manifest")} for n in sorted(set(names)) if n in fi}
+    for n, f in frozen.items():
+        if f.get("manifest") and os.path.isfile(f["manifest"]):
+            f["manifest_md5"] = _md5(f["manifest"])
+    doc = dict(species_md5=_md5(sp_file), params={k: (list(v) if isinstance(v, tuple) else v) for k, v in P.items()},
+               config={k: (_path(cfg, bdir, v) if isinstance(v, str) and k not in ("preset",) else v)
+                       for k, v in uc.items() if k != "nproc"}, frozen=frozen)
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def run(cfg, bdir, step=None, nproc=None, **kw):
     """library.mode unified: every species of the species table (assembly contract) -> packed library + ledger"""
     import pandas as pd
@@ -232,16 +301,30 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
     lc = cfg["library"]; uc = lc.get("unified") or {}
     P = dict(U.PRESET); P.update(uc.get("params") or {})
     out = os.path.join(bdir, "library", "packed")
+    # species table: this build's assembly output (species_table.py) or, for test builds, an explicit table
+    sp_file = _path(cfg, bdir, uc["species"]) if uc.get("species") else os.path.join(bdir, "library", "species_unified.tsv")
+    if not uc.get("species"):
+        from . import species_table
+        species_table.write(cfg, bdir, sp_file, log=log)
+    key = input_hash(cfg, bdir, uc, P, sp_file)
     if os.path.exists(os.path.join(out, "library_meta.json")):
+        old = json.load(open(os.path.join(out, "library_meta.json"))).get("input_hash")
+        if old != key:                                   # reuse only for the same inputs (write-once outputs otherwise)
+            raise RuntimeError(f"{out} was built from other inputs (input_hash {old} != {key}); use a new build id")
         from . import access
         if not access.has_manifest(bdir):
             access.write_manifest(bdir)
-        print("unified library exists, step skipped", flush=True)
+        print(f"unified library exists for the same inputs (input_hash {key[:12]}), step skipped", flush=True)
         return
     os.makedirs(out, exist_ok=True)
     nproc = int(nproc or uc.get("nproc", 16))
     t0 = time.time()
-    S = pd.read_csv(_path(cfg, bdir, uc["species"]), sep="\t", dtype=str, keep_default_na=False)
+    S = pd.read_csv(sp_file, sep="\t", dtype=str, keep_default_na=False)
+    tpl = [t for t in (uc.get("templates") or []) if t not in set(S.ing_id)]
+    if tpl:                                              # pre-placed templates (no copies): curated entries of the same folder
+        S = pd.concat([S, pd.DataFrame(dict(ing_id=tpl, kind="template", struct_src=[f"curated:{t}" for t in tpl]))],
+                      ignore_index=True).fillna("")
+        log(f"{len(tpl)} pre-placed templates (library.unified.templates, copied from library.unified.curated)")
     tar = _path(cfg, bdir, uc["afdb_tar"])
     idxf = _path(cfg, bdir, uc["afdb_tar_index"])
     idx = U.tar_index(tar, idxf)
@@ -266,12 +349,12 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
         k, v, asm = parse_struct_src(r["struct_src"])
         eid = entry_id(k, v, asm)
         if k == "pdb":
-            cm = parse_chain_map(r.get("chain_map", ""))
-            if not cm:                                    # homo-oligomers: every SIFTS chain of the row's accessions
-                ra = {a for a in str(r.get("accs", "")).split(";") if a}
+            cm = parse_chain_map(r.get("chain_map", ""))   # contract: every chain to build listed (exact names)
+            if not cm:                                    # TRANSITION (assembly outputs before rev. 2026-12-03): every SIFTS
+                ra = {a for a in str(r.get("accs", "")).split(";") if a}   # chain of the row's accessions, copies follow
                 s_ = sf[sf.PDB == v.lower()]
                 cm = {c: a for c, a in zip(s_.CHAIN, s_.SP_PRIMARY) if a in ra}
-                r["chain_map"] = ",".join(f"{c}={a}" for c, a in sorted(cm.items()))
+                r["chain_map"] = "*" + ",".join(f"{c}={a}" for c, a in sorted(cm.items()))
             key = r["chain_map"] if cm else ""
             if eid in pdb_maps and pdb_maps[eid] != key:  # the same entry for another subunit set: its own entry id
                 eid = f"{eid}_{hashlib.md5(key.encode()).hexdigest()[:6]}"
@@ -285,7 +368,7 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
             chain_accs = [a for a, n in zip(ac, st_) for _ in range(n)] if len(st_) == len(ac) else ac
             cplx.append((eid, v, chain_accs))
         elif k == "pdb":
-            pdbs.append((eid, v, asm, parse_chain_map(r.get("chain_map", "")),
+            pdbs.append((eid, v, asm, parse_chain_map(r.get("chain_map", "").lstrip("*")), r.get("chain_map", "").startswith("*"),
                          tuple(c for c in str(r.get("keep_nucleic", "")).split(",") if c), r.get("orient") or "auto"))
         elif k == "curated":
             curated.append((eid, v))
@@ -295,16 +378,19 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
     fidx = U.tar_fragment_index(tar, _path(cfg, bdir, uc["afdb_fragment_index"])) if uc.get("afdb_fragment_index") else {}
     _, s1 = build_monomers(mono, tar, idx, feats, P, nproc, lib, fidx=fidx); status.update(s1)
     if cplx:
-        dirs = [_path(cfg, bdir, d) for d in uc.get("afdb_complex_dirs", [])]
-        _, s2 = build_af_complexes(sorted(set((a, b, tuple(c)) for a, b, c in cplx)), dirs, feats, P, nproc, lib)
+        names = uc.get("afdb_complex_dirs", [])
+        models = model_index(cfg, bdir, names)
+        log(f"AFDB complex models: {len(models)} files in {len(names)} folders (manifests: "
+            f"{sum(1 for n in names if ((cfg.get('frozen_inputs') or {}).get(n) or {}).get('manifest'))})")
+        _, s2 = build_af_complexes(sorted(set((a, b, tuple(c)) for a, b, c in cplx)), [], feats, P, nproc, lib, models=models)
         status.update(s2)
     if pdbs:
         dedup = {p[0]: p for p in pdbs}
         _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib, tar=tar, idx=idx,
                           pdb_dirs_extra=[_path(cfg, bdir, d) for d in uc.get("pdb_dirs_extra", [])])
         status.update(s3)
-    for eid, v in curated:
-        f = os.path.join(_path(cfg, bdir, uc["curated"]), f"{v}.npz")
+    for eid, v in curated:                              # transition: curated entries copied from an old library folder
+        f = os.path.join(_path(cfg, bdir, uc["curated"]), f"{v}.npz") if uc.get("curated") else "(library.unified.curated not set)"
         if not os.path.exists(f):
             status[eid] = dict(status="no_model", note=f"curated {f} missing"); continue
         z = np.load(f)
@@ -316,7 +402,7 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
                    frame_R=np.eye(3, dtype=np.float32), frame_t=np.zeros(3, np.float32))
         lib.add(dict(arrays=arr, meta=dict(id=eid, src=f"curated:{v}", cls="curated", membrane=str(z["membrane"]) if "membrane" in z.files else "",
                                            n_explicit=len(b), n_res=len(b), n_spheres=len(z["st_r"]), status="ok")))
-        status[eid] = dict(status="built", note=f"curated {f} md5 {_md5(f)}")
+        status[eid] = dict(status="built", note=f"curated {f}", input_md5=_md5(f))
     lib.write(os.path.join(out, "library"))
     lib.write_pack_trees(out)
     rows = []
@@ -325,12 +411,15 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
         s = status.get(eid, dict(status="missing", note=""))
         m = lib.E[eid]["meta"] if eid in lib else {}
         rows.append(dict(ing_id=r["ing_id"], kind=r.get("kind", ""), struct_src=r["struct_src"], entry=eid,
-                         status=s["status"], cls=m.get("cls", ""), membrane=m.get("membrane", ""), note=s["note"]))
+                         status=s["status"], cls=m.get("cls", ""), membrane=m.get("membrane", ""), note=s["note"],
+                         input_md5=s.get("input_md5") or ""))
     L = pd.DataFrame(rows)
     L.to_csv(os.path.join(out, "species_ledger.tsv"), sep="\t", index=False)
-    meta = dict(mode="unified", preset=uc.get("preset", "unified_v1"), params={k: (list(v) if isinstance(v, tuple) else v) for k, v in P.items()},
-                inputs={k: dict(path=_path(cfg, bdir, uc[k]), md5=_md5(_path(cfg, bdir, uc[k])) if os.path.isfile(_path(cfg, bdir, uc[k])) else None)
-                        for k in ("species", "afdb_tar", "features", "sifts") if uc.get(k)},
+    meta = dict(mode="unified", preset=uc.get("preset", "unified_v1"), input_hash=key, species_table=sp_file, params={k: (list(v) if isinstance(v, tuple) else v) for k, v in P.items()},
+                inputs={k: dict(path=_path(cfg, bdir, uc[k]),
+                              md5=((cfg.get("frozen_inputs") or {}).get(uc[k]) or {}).get("md5")    # declared (checked by the frozen stage)
+                              or (_md5(_path(cfg, bdir, uc[k])) if os.path.isfile(_path(cfg, bdir, uc[k])) else None))
+                        for k in ("afdb_tar", "features", "sifts") if uc.get(k)} | {"species": dict(path=sp_file, md5=_md5(sp_file))},
                 entries=len(lib), status=L.status.value_counts().to_dict(), time_s=round(time.time() - t0, 1))
     json.dump(meta, open(os.path.join(out, "library_meta.json"), "w"), indent=1)
     from . import access                                 # the stage's declared output: references into the packed library

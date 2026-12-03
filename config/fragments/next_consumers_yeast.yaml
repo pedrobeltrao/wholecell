@@ -1,0 +1,240 @@
+# Next build (yeast v10): the stages downstream of the library read the PACKED library (library.mode unified;
+# wholecell/library/access.py). Fragment of config/cells/yeast_next.yaml (wholecell.config `fragments:`, merged after
+# next_assembly_yeast.yaml / next_structures_yeast.yaml; dicts merged key by key, lists replaced).
+#
+# What reads what (2026-12-03, consumers wiring):
+#   core consumers (pack, core validation steps placement / crowding / densities, export tiles_v2 / cell_entry /
+#     meshpoly): the packed library through access.py (validate.lib_dir null below; the suite adapter's core_inputs
+#     switch to the packed library and the library's own trees when library/packed exists).
+#   vendored yeast engine (pre-placed context yeast.s3 + yeast builders, s4_validate, validate_all, s5_encode): reads
+#     <YC_LIB>/<id>.npz files only (plugins/yeast/engine, never edited). engine/lib is therefore a FORMAT VIEW:
+#       yeast_engine_lib (before the assembly; no library yet): the files listed in plugins/yeast/data/engine_lib_next.tsv
+#         (md5-checked) from the frozen v9 engine library nx_curated_v9_lib: what the assembly plugin machines read
+#         (preribosomes, ER / mito ribosomes, Arp2/3 + actin branch) and the side files of the pre-placed builder
+#         templates (F-actin helix, TPM1 coil, ATP dimer, MT lattice, eisosome lattice, RAC, NVJ jsons; FG anchors,
+#         mRNA channel, disome caches); the template entries themselves come from the packed library (templates below)
+#       yeast_engine_lib_packed (after the library): every species of the packed library as engine/lib/<species>.npz
+#         (the packed entry replaces a file of the same name; ~6k files: archive the build's engine/lib as a tar after
+#         the last engine consumer, inode quota)
+#   pre-placed trees: context_params.pack_per 0 = the library entries' own trees (= pack.shapes source library); no
+#     engine/work/yc3d/pack_trees_15.npz is written.
+# The builder templates (and the engine's tRNA species) are entries of the packed library (pack / validation / export of
+# the pre-placed instances read it): library.unified.templates below = curated:<id> copies from nx_curated_v9_lib.
+library:
+  unified:
+    templates: [ribosome_80S_RAC, F_actin, TPM1_coil, MT_tubulin, gTuRC_cyto, gTuRC_nuc, CP_cap, ATP_dimer, Lsp1_dimer,
+                Pil1_dimer, Vac8_Nvj1, RVS161_RVS167_het,
+                ACT1,   # actin the cable / patch builders return to the pool (assembly_v3: the F-actin reserve leaves no ACT1 species; a species row wins)
+                # tRNA species the engine requests itself (wc3d.expected_totals -> trna_species; Boltz-2 isoacceptors)
+                tRNA, tRNA_Ala_AGC, tRNA_Ala_UGC, tRNA_Arg_ACG, tRNA_Arg_CCG, tRNA_Arg_CCU, tRNA_Arg_UCU, tRNA_Asn_GUU,
+                tRNA_Asp_GUC, tRNA_Cys_GCA, tRNA_Gln_CUG, tRNA_Gln_UUG, tRNA_Glu_CUC, tRNA_Glu_UUC, tRNA_Gly_CCC,
+                tRNA_Gly_GCC, tRNA_Gly_UCC, tRNA_His_GUG, tRNA_Ile_AAU, tRNA_Ile_UAU, tRNA_Leu_CAA, tRNA_Leu_GAG,
+                tRNA_Leu_UAA, tRNA_Leu_UAG, tRNA_Lys_CUU, tRNA_Lys_UUU, tRNA_Met_CAU, tRNA_Phe_GAA, tRNA_Pro_AGG,
+                tRNA_Pro_UGG, tRNA_Ser_AGA, tRNA_Ser_CGA, tRNA_Ser_GCU, tRNA_Ser_UGA, tRNA_Thr_AGU, tRNA_Thr_CGU,
+                tRNA_Thr_UGU, tRNA_Trp_CCA, tRNA_Tyr_GUA, tRNA_Val_AAC, tRNA_Val_CAC, tRNA_Val_UAC, tRNA_iMet_CAU]
+preplaced:
+  serial:
+    context_params:
+      pack_per: 0                  # library pack of the pre-placed context = the library's own (adaptive) trees
+    # = the yeast.yaml list; one change: the Cvt builder places the unified assembly's Ape1 dodecamer / Ams1 dimer species
+    # (v9 library types APE1_oligo / AMS1_oligo, engine constants of cvt.py)
+    builders:
+    - name: npc
+      builder: core.npc_pores
+      params: {lib_id: NPC, seed: 5}
+    - name: microtubules
+      builder: core.microtubules_mtoc
+      params: {seed: 31}
+    - name: kinetochores
+      builder: yeast.kinetochores
+      params: {seed: 61, outer_seed: 67}
+    - name: spb
+      builder: yeast.spb
+      params: {seed: 71, ring_spc110_per_nuclear_ring: 14}
+    - name: chromatin
+      builder: yeast.rabl_chromatin
+      params: {seed: 5}
+    - {name: spindle_pools, builder: yeast.spindle_pools}
+    - name: pore_receptors
+      builder: core.npc_receptors
+      params: {seed: 73}
+    - name: fg_mesh
+      builder: core.fg_mesh
+      params: {seed: 37}
+    - name: rdna
+      builder: yeast.rdna_transcription
+      params: {seed: 41}
+    - name: rdna_chromatin
+      builder: yeast.rdna_chromatin
+      params: {seed: 9, n_chains: 8}
+    - name: pol2
+      builder: yeast.pol2
+      params: {seed: 91}
+    - name: origins
+      builder: yeast.origins
+      params: {seed: 77}
+    - name: chromatin_sites
+      builder: yeast.chromatin_sites
+      params: {seed: 53, loci: true, loci_seed: 59}
+    - name: microtubule_pools
+      builder: core.microtubule_pools
+      params:
+        tusc_per_ring: 6
+        tusc_subunits: {TUB4: 2}
+        ring_attachment:
+          ings: [SPC110, CMD1_SPC110_het]
+          per_nuclear_ring: 14
+    - name: eisosomes
+      builder: yeast.eisosomes
+      params: {seed: 53}
+    - name: mcc
+      builder: yeast.mcc
+      params: {seed: 73}
+    - name: actin_cables
+      builder: yeast.actin_cables
+      params: {seed: 23}
+    - name: endocytic_coat
+      builder: yeast.endocytic_coat
+      params: {seed: 69}
+    - name: amphiphysin
+      builder: yeast.amphiphysin
+      params: {seed: 67}
+    - name: actin_patches
+      builder: yeast.actin_patches
+      params: {seed: 41}
+    - name: atp_synthase
+      builder: core.atp_synthase_dimers
+      params: {seed: 7, region: mem_MITO_IM}
+    - name: mtdna
+      builder: core.mtdna_nucleoids
+      params: {seed: 81}
+    - name: cvt
+      builder: yeast.cvt
+      params: {seed: 61, ape1: APE1__homo12, ams1: AMS1__homo2}
+    - name: nvj
+      builder: yeast.nvj
+      params: {seed: 63}
+    - name: polysomes
+      builder: core.polysomes
+      params:
+        seed: 17
+        transcripts_seed: 23
+        tether_seed: 29
+        n_mrna: 30000
+        ribosome: ribosome_80S
+        polysome_fraction: 0.835
+        channel: lib:ribosome_80S_mrna_channel.npy
+        disome: lib:ribosome_80S_disome_6I7O.npy
+        transcripts: {provider: yeast.mrna_gene_table}
+        exclusion_zones: yeast.ribosome_exclusion
+        tether: yeast.mrna_tether
+        obstacles: [other, cortex, fg]
+        start_radius_slot: 2
+    - name: rac
+      builder: yeast.rac
+      params: {seed: 71}
+    - name: mrna
+      builder: core.mrna_threads
+      params: {seed: 29}
+    - name: mrnp
+      builder: core.mrnp_ends
+      params: {seed: 37, pab: PAB1, cap: CDC33}
+validate:
+  lib_dir: null                    # the packed library (common.Inputs.lib_dir -> access.lib_dir); v9: "{build}/engine/lib"
+plugin_steps:
+  # inventory (composition / localisation / assembly)
+  - id: yeast_engine_setup
+    stage: inventory
+    run: yeast.engine_setup        # engine/{root,work,pdb}: data links, work seed copy (md5), PDB link farm, yeast build stamp
+    outputs: [engine/setup.json]
+    before: [inventory_v0]
+    params:
+      engine: &yeast_engine_next
+        root: "build:engine/root"
+        work: "build:engine/work"
+        lib: "build:engine/lib"
+        pdb: "build:engine/pdb"
+        code: "{repo}/plugins/yeast/engine"
+        inputs: "{yeast_root}/inputs"
+        seed: 0
+        nproc: 8
+      data: yeast_pipeline_data
+      read_set: plugins/yeast/data/pipeline_data_read_set.txt
+      pdb: yeast_pdb_cache
+      work_seed: yeast_x5_work_seed
+      check: [yeast_x5_work_seed, yeast_pipeline_data, yeast_pdb_cache, yeast_afdb_dimers]
+      optional:
+        yeast_x5_work_seed: [organisation/pool_pairs.parquet]
+  - id: yeast_protein_table
+    stage: inventory
+    run: yeast.protein_table
+    inputs: [inventory/v0/inventory_v0.tsv, inventory/copies/copies.tsv]
+    outputs: [inventory/yeast/protein_table.parquet, inventory/yeast/protein_table_check.json]
+    after: [yeast_engine_setup]
+    before: [inventory_assembly]
+    # copies_must_match_engine false: the next build's core copies drop the ribosome-density adjustment (inventory.copies
+    # .adjustments []), so they differ from the engine's stage-1 copies by design (reported in protein_table_check.json)
+    params: {engine: *yeast_engine_next, tolerance_rel: 1.0e-9, copies_must_match_engine: false}
+  # engine library, part 1 (before the assembly: breaks the v9 cycle library -> engine_lib -> assembly -> library)
+  - id: yeast_engine_lib
+    stage: inventory
+    run: yeast.engine_lib          # the listed files of the frozen v9 engine library (md5-checked)
+    outputs: [engine/lib.json]
+    after: [yeast_engine_setup]
+    before: [inventory_assembly]
+    params: {engine: *yeast_engine_next, source: nx_curated_v9_lib, files: plugins/yeast/data/engine_lib_next.tsv}
+  # engine library, part 2 (after the library): the packed library's species as engine/lib/<species>.npz
+  - id: yeast_engine_lib_packed
+    stage: preplaced
+    run: yeast.engine_lib_packed
+    inputs: [library/library_manifest.tsv, engine/lib.json]
+    outputs: [engine/lib_packed.json]
+    before: [preplaced_serial]
+    params: {engine: *yeast_engine_next}
+  # pre-placed structures
+  - id: yeast_engine_view
+    stage: preplaced
+    run: yeast.engine_view
+    inputs: [geometry/package.json, pack/tiles.parquet, inventory/assembly/ingredients.csv, inventory/assembly/oligo_map.json]
+    outputs: [engine/work/yc3d/tile_measure.parquet, engine/work/yc3d/tile_labvol.parquet, engine/work/results/inventory/ingredients.csv]
+    after: [yeast_engine_lib_packed]
+    before: [preplaced_serial]
+    params: {engine: *yeast_engine_next}
+  # validation (yeast checks without a common definition yet; the suite adapter yeast_x5 reads their outputs)
+  - id: yeast_engine_pack_view
+    stage: validate
+    run: yeast.engine_pack_view
+    inputs: [pack/summary.json, preplaced/serial/preplaced.npz]
+    outputs: [engine/work/yc3d/pack_summary.parquet, engine/work/yc3d/expected_totals.parquet]
+    params: {engine: *yeast_engine_next}
+  - id: yeast_features
+    stage: validate
+    run: yeast.engine_script
+    threads: 8
+    after: [yeast_engine_view]
+    outputs: [engine/work/features/protein_features.parquet]
+    params: {engine: *yeast_engine_next, cwd: pipeline, script: features.py, log: features.log}
+  - id: yeast_s4_validate
+    stage: validate
+    run: yeast.engine_script
+    threads: max
+    after: [yeast_engine_pack_view]
+    outputs: [engine/work/results/wholecell3d_validation.json, engine/work/yc3d/libpack_meta.npz]
+    before: [validate_suite]
+    params: {engine: *yeast_engine_next, cwd: scripts, script: s4_validate.py, log: s4_validate.log}
+  - id: yeast_validate_all
+    stage: validate
+    run: yeast.validate_all
+    threads: max
+    gpu: true
+    after: [yeast_s4_validate, yeast_features, yeast_s5_encode]
+    before: [validate_suite]
+    params: {engine: *yeast_engine_next, gpus: 1, python: "{yeast_python}"}
+  # export (YCT1, the legacy viewer encoding: input of some yeast validation scripts)
+  - id: yeast_s5_encode
+    stage: export
+    run: yeast.engine_script
+    threads: max
+    after: [yeast_s4_validate]
+    params: {engine: *yeast_engine_next, cwd: scripts, script: s5_encode.py, log: s5_encode.log,
+             python: "{yeast_python}"}

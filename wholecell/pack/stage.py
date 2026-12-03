@@ -59,7 +59,8 @@ class P:
         self.MESH_H = float(pc.get("mesh_h_nm", 8.0))
         self.MEAS_H = float(pc.get("meas_h_nm", 8.0))
         self.MEAS_VOX = float(pc.get("meas_vox_nm", self.MEAS_H))     # voxel size of the tile volume measures
-        self.HALO = float(pc.get("halo_nm", 40.0))
+        h = pc.get("halo_nm", 40.0)                     # 'library': largest bounding radius of the packed types + 1 nm
+        self.HALO = None if h == "library" else float(h)  # (set by the pack step from the library trees)
         self.KEEP_F = float(pc.get("tile_keep_half_diag_f", 0.87))
         self.MAX_TRIES = int(pc.get("max_tries", 200))
         self.GIVE_UP = int(pc.get("give_up", 25))
@@ -1102,8 +1103,7 @@ def _pack_tile(ti):
                                                     types, pos, quat, np.array(vox_off, np.int64), VOXP, VOX, OCx, ORx, sel,
                                                     int(sw.squeeze["rounds"]), int(sw.squeeze["iterations"]),
                                                     float(sw.squeeze["insert_frac"]), EXC, _S["EXC_TYPE"], args=kargs,
-                                                    band=_S["band"], grid_nm=float(sw.squeeze.get("grid_nm", 0.0)),
-                                                    max_s=float(sw.squeeze.get("max_s", 0.0)))
+                                                    band=_S["band"], grid_nm=float(sw.squeeze.get("grid_nm", 0.0)))
             guard = sw.squeeze.get("guard", "none")
             gtxt = ""
             if guard != "none":                              # pack.squeeze.guard: placed mass must not decrease
@@ -1283,6 +1283,15 @@ def step_pack(cfg, bdir, kw):
     p, g, reg = _setup(cfg, bdir, kw)
     reg.require_core_packer("the core pack step")
     sw = switches.load(p.pc, reg.RNAMES)
+    subset = p.pc.get("subset")                          # small test builds: pack.subset {tiles: [i, ...]} | {box: [x0, y0, z0, x1, y1, z1]}
+    if subset and not (kw.get("tiles") or kw.get("box")):
+        if subset.get("tiles"):
+            kw["tiles"] = ",".join(str(int(t)) for t in subset["tiles"])
+        else:
+            kw["box"] = ",".join(str(float(x)) for x in subset["box"])
+        print(f"pack.subset (test build): {subset}", flush=True)
+    else:
+        subset = None
     if not reg.identity:
         print(f"region table in config order ({len(reg.RNAMES)} ids); kernel order: {reg.KNAMES}", flush=True)
     M = pd.read_parquet(p.path("tiles.parquet")); meta = json.load(open(p.path("tiles_meta.json")))
@@ -1295,6 +1304,11 @@ def step_pack(cfg, bdir, kw):
     so, STC, STR, BR = _libpack(L, LIB, shapes)
     pso, pSTC, pSTR, pBR = _libpack(pl, LIB, shapes)
     cz = np.load(p.path("counts.npz"))
+    if p.HALO is None:                                    # pack.halo_nm library: largest bounding radius of the requested types + 1 nm
+        req = np.unique(cz["lib"][cz["n"] > 0]).astype(np.int64)
+        p.HALO = float(BR[req].max()) + 1.0 if len(req) else 1.0
+        print(f"halo {p.HALO:.2f} nm = largest bounding radius of the {len(req)} requested types "
+              f"({L[int(req[np.argmax(BR[req])])] if len(req) else '-'}) + 1 nm", flush=True)
     Tij = M[["ti", "tj", "tk"]].values
     from .regions import qflat
     if not p.LUMEN_ALIGN:
@@ -1364,11 +1378,15 @@ def step_pack(cfg, bdir, kw):
         if n_rounds > 1:
             print(f"round {rnd} done: placed {r_plc:,}/{r_inst:,}, {time.time() - T0:.0f}s since the start", flush=True)
     log.close()
-    if kw.get("tiles") is None and kw.get("box") is None and kw.get("phases") in (None, ""):
+    if subset:                                           # test build: the subset is the whole pack
+        _json_save(p.path("pack_done.json"), dict(tiles=int(len(sel)), subset=[int(t) for t in sel], halo_nm=p.HALO,
+                                                  finished=time.strftime("%Y-%m-%dT%H:%M:%S"), switches=sw.as_dict()))
+    elif kw.get("tiles") is None and kw.get("box") is None and kw.get("phases") in (None, ""):
         missing = [i for i in range(len(M)) if not os.path.exists(p.path("tiles", f"{i}.npz"))]
         if missing:
             raise RuntimeError(f"{len(missing)} tiles missing after the pack (first {missing[:5]})")
-        done = dict(tiles=len(M), finished=time.strftime("%Y-%m-%dT%H:%M:%S"))
+        done = dict(tiles=len(M), finished=time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    **({"halo_nm": p.HALO} if p.pc.get("halo_nm") == "library" else {}))
         if not sw.legacy:
             done["switches"] = sw.as_dict()
         _json_save(p.path("pack_done.json"), done)

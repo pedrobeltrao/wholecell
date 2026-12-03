@@ -23,11 +23,19 @@ def cvt_complex(ctx, params):
     exp3 = ctx.exp3
     OC, OR = ctx.obs["other"]; MC, MR = ctx.obs["cortex"]; FGC, FGR = ctx.obs["fg"]
     tot = lambda i: float(exp3.loc[exp3.ing_id == i, "expected"].sum())
-    cv, used = cvt.place(ctx.cell, ctx.lp, tot("APE1"), tot("AMS1"), int(tot("ATG19")),
+    # params ape1 / ams1 (next build): species of the Ape1 dodecamer and of Ams1 in the unified assembly (APE1__homo12,
+    # AMS1__homo2; species = library type there): they replace the engine's library-type constants cvt.APE1 / cvt.AMS1.
+    # Absent (v9): ingredients APE1 / AMS1 with the engine's library types APE1_oligo / AMS1_oligo, unchanged.
+    ape1, ams1 = params.get("ape1", "APE1"), params.get("ams1", "AMS1")
+    if "ape1" in params:
+        cvt.APE1 = ape1
+    if "ams1" in params:
+        cvt.AMS1 = ams1
+    cv, used = cvt.place(ctx.cell, ctx.lp, tot(ape1), tot(ams1), int(tot("ATG19")),
                          obstacles=(np.concatenate([OC, MC, FGC]), np.concatenate([OR, MR, FGR])), seed=params.get("seed", 61), log=ctx.log)
     if cv:
         ctx.pre.update(cv)
-        ctx.consume(["APE1"], used[cvt.APE1]); ctx.consume(["AMS1"], used[cvt.AMS1]); ctx.consume(["ATG19"], used[cvt.ATG19])
+        ctx.consume([ape1], used[cvt.APE1]); ctx.consume([ams1], used[cvt.AMS1]); ctx.consume(["ATG19"], used[cvt.ATG19])
         KC, KR = ctx.emit(cv["cvt_type"], cv["cvt_pos"], cv["cvt_q"])
         ctx.obs["other"] = (np.concatenate([OC, KC]), np.concatenate([OR, KR]))
 

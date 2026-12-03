@@ -1,0 +1,27 @@
+file	md5	used_by
+preribosomes.json	608c57b9fa9ca6cf85d159130e349725	assembly (yeast plugin machines) + pre-placed
+preribo_90S.npz	81df13f0d7600c72ee99b16b5d2593ff	assembly (yeast plugin machines) + pre-placed
+preribo_60S_nucleolar.npz	389cb106833d75aba5af9fc54ce50068	assembly (yeast plugin machines) + pre-placed
+preribo_60S_nucleoplasm.npz	7064583b65591467dff30272bc5883c1	assembly (yeast plugin machines) + pre-placed
+preribo_60S_cytoplasm.npz	c0d5c5c703c13624bbd86d07ff02a274	assembly (yeast plugin machines) + pre-placed
+preribo_40S.npz	0cff1e18d464b5d519526d46b73b0609	assembly (yeast plugin machines) + pre-placed
+ribosome_80S.npz	8694436f8bc36b4d15ad00958d28fc99	assembly (yeast plugin machines) + pre-placed
+er_ribosomes.json	ef0e56ea71a29f01d7f242445aa581c0	assembly (yeast plugin machines) + pre-placed
+ribosome_80S_Ssh1.npz	b16fed42f8c9e769214eff51fdb514af	assembly (yeast plugin machines) + pre-placed
+ribosome_80S_Sec61.npz	a3a614e82d650b631993b977f3bfdba6	assembly (yeast plugin machines) + pre-placed
+mitoribosome_74S_IM.json	252506a721cd21eed87132eb5a09be92	assembly (yeast plugin machines) + pre-placed
+mitoribosome_74S_IM.npz	53627d2e8462fe67e41c91c352724118	assembly (yeast plugin machines) + pre-placed
+actin_branch.json	19cc20e234ab08c79b54158ca80edf30	assembly (yeast plugin machines) + pre-placed
+Arp23.npz	5763491ef0a977b3ca8859ac32df6d45	assembly (yeast plugin machines) + pre-placed
+CP_cap.npz	32517f72652344800c457c749beff92a	assembly (yeast plugin machines) + pre-placed
+F_actin.npz	4774c1f5334f786045e858ef4817594e	assembly (yeast plugin machines) + pre-placed
+F_actin_helix.json	3dc905c2cfda359186b8586765cde790	pre-placed builder side file (cache next to its library entry)
+TPM1_coil.json	009e4cb40dc93cbe8a84ca579f38976f	pre-placed builder side file (cache next to its library entry)
+ATP_dimer.json	9d9b8250b0841dc759f3cfa17e608981	pre-placed builder side file (cache next to its library entry)
+MT_tubulin_lattice.json	8f4066b8334538d863cbd1902cb0ade4	pre-placed builder side file (cache next to its library entry)
+eisosome_lattice.json	4a6982b7b8a716810ef04116053f4781	pre-placed builder side file (cache next to its library entry)
+ribosome_80S_RAC.json	15c114af227a5b24896e21f85e33649e	pre-placed builder side file (cache next to its library entry)
+Vac8_Nvj1.json	c3cab3d94aa7a6c4065e38ddf4157485	pre-placed builder side file (cache next to its library entry)
+NPC_fg_anchors.npz	543c70143270de0334cc2515253cba7c	pre-placed builder side file (cache next to its library entry)
+ribosome_80S_mrna_channel.npy	361cc28ed15840ff79fe759303bec8e7	pre-placed builder side file (cache next to its library entry)
+ribosome_80S_disome_6I7O.npy	79c847f24c49f990d0eb1d40e2c5d55a	pre-placed builder side file (cache next to its library entry)

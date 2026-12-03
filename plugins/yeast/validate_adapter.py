@@ -43,10 +43,20 @@ class YeastX5SuiteAdapter:
         return self._c[p]
 
     def core_inputs(self):
-        """inputs of the core validation steps the port build does not hold in the core layout (A8 phase 2)"""
-        out = {"lib_dir": os.path.join(self.ctx.bdir, "engine", "lib"),
-               # collision shapes of the yeast packer (wc3d.PACK_PER = 15 residues per sphere): C7(a) is measured on them
-               "pack_trees": os.path.join(self.ctx.bdir, "engine", "work", "yc3d", "pack_trees_15.npz")}
+        """inputs of the core validation steps the port build does not hold in the core layout (A8 phase 2). A build
+        with a packed library (library.mode unified) is read through it (wholecell.library.access) with the library's own
+        trees when the pack used them (pack.shapes.source library); else engine/lib and the yeast packer's trees"""
+        from wholecell.library import access
+        prefix = access.packed_prefix(self.ctx.bdir)
+        if prefix:
+            out = {"lib_dir": access.PREFIX + prefix}
+            shapes = ((self.ctx.cfg.get("pack") or {}).get("shapes") or {})
+            if shapes.get("source", "library") != "library" and shapes.get("file"):
+                out["pack_trees"] = os.path.join(self.ctx.bdir, shapes["file"])
+        else:
+            out = {"lib_dir": os.path.join(self.ctx.bdir, "engine", "lib"),
+                   # collision shapes of the yeast packer (wc3d.PACK_PER = 15 residues per sphere): C7(a) is measured on them
+                   "pack_trees": os.path.join(self.ctx.bdir, "engine", "work", "yc3d", "pack_trees_15.npz")}
         pj = os.path.join(self.ctx.bdir, "geometry", "package.json")
         if os.path.exists(pj):
             out["geom"] = json.load(open(pj))["package_dir"]

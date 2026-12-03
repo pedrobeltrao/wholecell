@@ -66,6 +66,20 @@ def _lload(r):
     return access.load(r)
 
 
+def data_path(cfg, bdir, v):
+    """a data file named in the pre-placed config (builders' side files: lattice / channel / disome caches, which a
+    packed library does not hold next to its entries): 'repo:<rel>' (repository file), 'frozen:<name>/<file>' (a file
+    in a frozen input folder), else stage._resolve (build:, frozen:<name>, module:, bare frozen name, path)"""
+    if v.startswith("repo:"):
+        from wholecell.config import REPO
+        return os.path.join(REPO, v[5:])
+    if v.startswith("frozen:") and "/" in v:
+        name, _, rel = v[7:].partition("/")
+        return os.path.join(cfg.frozen(name), rel)
+    from wholecell.preplaced.stage import _resolve
+    return _resolve(cfg, bdir, v)
+
+
 def libpack(ids, LIB):
     """library pack (as yeast wc3d.build_libpack with the library's own sphere trees)"""
     st_off = [0]; C, R, BR = [], [], []

@@ -12,7 +12,13 @@ from core outputs (links, copies, format views: never the other way round) or ru
                            the core does not make yet come from the vendored inventory.build(); copies and
                            comp_weights must agree with it, else the step fails)
   yeast.library_species    species of the base library (vendored ingredients.build_ingredients, as s0_library.py)
-  yeast.engine_lib         engine/lib = writable copy of the sealed library/lib
+  yeast.engine_lib         engine/lib = writable copy of the sealed library/lib (library.mode build); or (params source +
+                           files: next build, library.mode unified) the listed files of a frozen folder, md5-checked:
+                           the engine-library files the assembly plugin machines and the pre-placed builders read
+                           (templates, lattice / channel / anchor caches), made before the assembly (no library yet)
+  yeast.engine_lib_packed  engine/lib += every species of the packed library (library.mode unified) as <species>.npz
+                           with the per-file keys (a format view, after the library stage; the packed entry replaces a
+                           file of the same name): the vendored engine reads entries as <YC_LIB>/<id>.npz only
   yeast.engine_view        engine/work/yc3d/{geometry.json, geometry_fields.npz} (package native files),
                            {tile_measure, tile_labvol}.parquet (core tiles, yeast names), engine/work/results/inventory
                            (core assembly tables), work/s1_inventory.log (the core inventory rule logs)
@@ -239,7 +245,11 @@ def protein_table(cfg, bdir, p):
     preset = ((cfg.get("inventory") or {}).get("params") or {}).get("localisation", {}).get("preset")
     rep["localisation_preset"] = preset
     rep["localisation_must_match_engine"] = strict = preset in (None, "legacy_x5")
-    ok = rep["copies_max_rel"] <= tol and (not strict or (wmax <= 1e-6 and nkey == 0))
+    # params.copies_must_match_engine (default true): the core copies must equal the engine's stage-1 copies (X5 copy
+    # rules). False (next build: inventory.copies.adjustments [] drops the ribosome-density adjustment): the core copies
+    # are the point, the differences are reported (copies_max_rel, copies_identical)
+    rep["copies_must_match_engine"] = cstrict = bool(p.get("copies_must_match_engine", True))
+    ok = (not cstrict or rep["copies_max_rel"] <= tol) and (not strict or (wmax <= 1e-6 and nkey == 0))
     rep["pass"] = bool(ok)
     out = df.copy()
     out["copies_per_cell"] = a.values
@@ -279,14 +289,37 @@ def library_species(cfg, bdir, p):
     log(f"{len(out)} species ({(out.kind == 'protein').sum()} protein, {(out.kind == 'complex').sum()} complex) -> {dst}")
 
 
+def _md5_file(path):
+    import hashlib
+    h = hashlib.md5()
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 22), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
 def engine_lib(cfg, bdir, p):
+    """engine/lib: the sealed library/lib (default), or params.files (TSV file, md5) of the folder params.source (a
+    frozen input name or path)"""
     E = layout(bdir, p)
     src = os.path.join(bdir, "library", "lib")
+    names = None
+    if p.get("source"):
+        src = cfg.frozen(p["source"]) if p["source"] in (cfg.get("frozen_inputs") or {}) else p["source"]
+    if p.get("files"):
+        import pandas as pd
+        from wholecell.config import REPO
+        lst = p["files"] if os.path.isabs(p["files"]) else os.path.join(REPO, p["files"])
+        T = pd.read_csv(lst, sep="\t", dtype=str)
+        bad = [f for f, m in zip(T.file, T.md5) if not os.path.isfile(os.path.join(src, f)) or _md5_file(os.path.join(src, f)) != m]
+        if bad:
+            raise SystemExit(f"engine/lib: {len(bad)} listed files missing or with another md5 in {src}: {bad[:10]}")
+        names = list(T.file)
     if os.path.exists(E["lib"]) and os.listdir(E["lib"]):
         raise SystemExit(f"{E['lib']} exists and is not empty (a build's engine library is made once)")
     os.makedirs(E["lib"], exist_ok=True)
     n = 0
-    for f in sorted(os.listdir(src)):
+    for f in (names if names is not None else sorted(os.listdir(src))):
         s = os.path.join(src, f)
         if os.path.isfile(s):
             shutil.copy2(s, os.path.join(E["lib"], f))
@@ -296,9 +329,37 @@ def engine_lib(cfg, bdir, p):
     if os.path.exists(af):
         os.makedirs(os.path.join(E["work"], "results"), exist_ok=True)
         shutil.copy2(af, os.path.join(E["work"], "results", "library_af.json"))
-    _jdump(dict(source=src, files=n, note="writable copy of the sealed library; assembly hooks and pre-placed models add "
-                                          "entries"), os.path.join(bdir, "engine", "lib.json"))
-    log(f"engine/lib: {n} files copied from library/lib")
+    _jdump(dict(source=src, files=n, file_list=p.get("files"),
+                note="writable copy of the sealed library (or of the listed files); assembly hooks and pre-placed models add "
+                     "entries"), os.path.join(bdir, "engine", "lib.json"))
+    log(f"engine/lib: {n} files copied from {src}")
+
+
+def engine_lib_packed(cfg, bdir, p):
+    """engine/lib += the packed library's species (species ledger rows with an entry) as <species>.npz (format view)"""
+    import numpy as np
+    from wholecell.library import access
+    E = layout(bdir, p)
+    prefix = access.packed_prefix(bdir)
+    if prefix is None:
+        raise SystemExit(f"yeast.engine_lib_packed: {bdir}/library/packed/library.npz missing (library.mode unified)")
+    P = access.packed(prefix)
+    os.makedirs(E["lib"], exist_ok=True)
+    n = rep = 0
+    for s, e in sorted(P.entry_of.items()):
+        if "/" in s:
+            raise SystemExit(f"yeast.engine_lib_packed: species name {s!r} is not a file name")
+        z = access.Entry(P, e)
+        dst = os.path.join(E["lib"], f"{s}.npz")
+        rep += os.path.exists(dst)
+        tmp = dst[:-4] + f".tmp{os.getpid()}.npz"
+        np.savez(tmp, **{k: z[k] for k in z.files})
+        os.replace(tmp, dst)
+        n += 1
+    _jdump(dict(source=prefix, species=n, replaced=rep, note="format view of the packed library for the vendored engine "
+                "(<species>.npz with the per-file keys); the packed entry replaces a file of the same name"),
+           os.path.join(bdir, "engine", "lib_packed.json"))
+    log(f"engine/lib: {n} species written from the packed library ({rep} replaced files of the same name)")
 
 
 # ------------------------------------------------------------------ pre-placed (stage-2 view)
@@ -407,9 +468,11 @@ def engine_pack_view(cfg, bdir, p):
     tj = os.path.join(bdir, "pack", "thinning.json")
     if os.path.exists(tj):
         _jdump(json.load(open(tj)).get("factors_exact") or {}, os.path.join(y, "thinning.json"))
-    # expected totals as stage 3 saved them: the pre-placed totals through wc3d.shell_capacity
+    # expected totals as stage 3 saved them: the pre-placed totals through wc3d.shell_capacity, when the core pack
+    # applied the shell cap (pack switch shell_cap: on in legacy_x5 = wc3d.SHELL_CAP; off in unified_v1)
+    from wholecell.pack import switches
     exp3 = pd.read_parquet(os.path.join(ser, "expected_after_preplaced.parquet"))
-    if wc3d.SHELL_CAP:
+    if switches.load(switches.effective(cfg.get("pack") or {})).shell_cap["enabled"]:
         measure = pd.read_parquet(os.path.join(y, "tile_measure.parquet"))
         lp = wc3d.build_libpack(lib_ids)
         exp3 = wc3d.shell_capacity(exp3, measure, lp, log=log)
@@ -459,7 +522,7 @@ def validate_all(cfg, bdir, p):
 
 
 for _n, _f in (("yeast.engine_setup", engine_setup), ("yeast.protein_table", protein_table),
-               ("yeast.library_species", library_species), ("yeast.engine_lib", engine_lib),
+               ("yeast.library_species", library_species), ("yeast.engine_lib", engine_lib), ("yeast.engine_lib_packed", engine_lib_packed),
                ("yeast.engine_view", engine_view), ("yeast.engine_pack_view", engine_pack_view),
                ("yeast.engine_script", engine_script), ("yeast.validate_all", validate_all)):
     register("plugin_step", _n)(_f)

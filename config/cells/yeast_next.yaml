@@ -1,0 +1,15 @@
+# Yeast NEXT build (v10; plan 2026-12-02/03, PLANNING_NOTES): the v9 cell config (yeast.yaml) + the next-build stage
+# fragments (assembly preset unified_v1: fragments/next_assembly_yeast.yaml; species table + library mode unified:
+# fragments/next_structures_yeast.yaml; packed-library consumers: fragments/next_consumers_yeast.yaml) and the one
+# packer preset of both cells (unified_v1: 500 nm tiles, library trees, no thinning, v10 try budgets).
+# Site: release/site_next.yaml. Small test build: yeast_next_test.yaml.
+extends: yeast.yaml
+fragments:
+  - ../fragments/next_assembly_yeast.yaml
+  - ../fragments/next_structures_yeast.yaml
+  - ../fragments/next_consumers_yeast.yaml
+pack:
+  preset: unified_v1
+  halo_nm: library          # largest bounding radius of the requested types + 1 nm (v9: 36.7 fixed)
+  shapes: {source: library, file: null, library: null}   # the unified library's own adaptive trees (no engine/lib trees)
+  requests: {shape_volumes: null}   # pack_trees_15.npz is no longer written (read only with shell cap / organisation, off)

@@ -58,6 +58,7 @@ import os
 import numpy as np
 import numba as nb
 
+from wholecell.library import access
 from wholecell.registry import register
 from wholecell.preplaced import kern
 from ._trees import sphere_tree
@@ -636,7 +637,7 @@ def build(ctx, params):
     from wholecell import registry
     cell, lp, exp3, log, K = ctx.cell, ctx.lp, ctx.exp3, ctx.log, ctx.K
     ribo = params.get("ribosome", "ribosome_80S")
-    beads = np.load(ctx.lib_path(ribo))["beads"]
+    beads = access.load(ctx.lib_path(ribo))["beads"]
     ch = np.load(_data_path(ctx, params.get("channel", f"lib:{ribo}_mrna_channel.npy"))).astype(np.float64)
     dz = np.load(_data_path(ctx, params.get("disome", f"lib:{ribo}_disome_6I7O.npy")))
     disome = (dz[:4], dz[4:7])
@@ -748,11 +749,9 @@ def build(ctx, params):
 
 def _data_path(ctx, v):
     """'lib:<file>' = a file in the library folder of the context (yeast layout: the channel / disome caches next to
-    the entries); 'repo:<rel>' = a repository file; else a config path (build: / frozen names resolved)"""
+    the entries); else a data file of the config (wholecell.preplaced.context.data_path: repo:, frozen:<name>[/<file>],
+    build:)"""
     if v.startswith("lib:"):
         return os.path.join(ctx.lib_dir, v[4:])
-    if v.startswith("repo:"):
-        from wholecell.config import REPO
-        return os.path.join(REPO, v[5:])
-    from wholecell.preplaced.stage import _resolve
-    return _resolve(ctx.cfg, ctx.bdir, v)
+    from wholecell.preplaced.context import data_path
+    return data_path(ctx.cfg, ctx.bdir, v)
