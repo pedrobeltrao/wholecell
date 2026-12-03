@@ -31,6 +31,14 @@ cd "$BDIR"
 echo "unlocking $BDIR"
 PYTHONHASHSEED=0 "${ARGS[@]}" --unlock < /dev/null
 { echo; echo "=== resumed $(date -Iseconds) on $(hostname) (scripts/resume_build.sh) ==="; } >> "$BDIR/snakemake.log"
-PYTHONHASHSEED=0 setsid nohup "${ARGS[@]}" >> "$BDIR/snakemake.log" 2>&1 < /dev/null &
+rm -f "$BDIR/exit.status" "$BDIR/exit.status.tmp."*
+PYTHONHASHSEED=0 WHOLECELL_EXIT_STATUS_FILE="$BDIR/exit.status" setsid nohup bash -c '
+  "$@"
+  rc=$?
+  tmp="${WHOLECELL_EXIT_STATUS_FILE}.tmp.$$"
+  printf "%s\n" "$rc" > "$tmp"
+  mv "$tmp" "$WHOLECELL_EXIT_STATUS_FILE"
+  exit "$rc"
+' _ "${ARGS[@]}" >> "$BDIR/snakemake.log" 2>&1 < /dev/null &
 echo "resumed: $(date -Iseconds) host $(hostname) pid $!" >> "$LOG"
 echo "$BDIR"

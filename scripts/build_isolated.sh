@@ -29,14 +29,22 @@ if [ -e "$BDIR" ]; then
 fi
 mkdir -p "$BDIR"
 git worktree add --detach "$BDIR/_code" "$COMMIT" > /dev/null
+STARTED_EPOCH=$(date +%s)
 {
   echo "cell: $CELL"; echo "build_id: $BUILD_ID"; echo "build_dir: $BDIR"; echo "commit: $COMMIT"
   echo "code: $BDIR/_code (git worktree, detached)"; echo "cores: $CORES"; echo "started: $(date -Iseconds)"
-  echo "host: $(hostname)"
+  echo "host: $(hostname)"; echo "started_epoch: $STARTED_EPOCH"
   echo "command: $SMK --snakefile $BDIR/_code/Snakefile --directory $BDIR --cores $CORES --config cell=$CELL build_id=$BUILD_ID build_dir=$BDIR --rerun-incomplete ${SMK_EXTRA:-}"
 } > "$BDIR/launch.log"
 cd "$BDIR"
-PYTHONHASHSEED=0 setsid nohup "$SMK" --snakefile "$BDIR/_code/Snakefile" --directory "$BDIR" --cores "$CORES" \
+PYTHONHASHSEED=0 WHOLECELL_EXIT_STATUS_FILE="$BDIR/exit.status" setsid nohup bash -c '
+  "$@"
+  rc=$?
+  tmp="${WHOLECELL_EXIT_STATUS_FILE}.tmp.$$"
+  printf "%s\n" "$rc" > "$tmp"
+  mv "$tmp" "$WHOLECELL_EXIT_STATUS_FILE"
+  exit "$rc"
+' _ "$SMK" --snakefile "$BDIR/_code/Snakefile" --directory "$BDIR" --cores "$CORES" \
   --config cell="$CELL" build_id="$BUILD_ID" build_dir="$BDIR" --rerun-incomplete ${SMK_EXTRA:-} \
   > "$BDIR/snakemake.log" 2>&1 < /dev/null &
 echo "pid: $!" >> "$BDIR/launch.log"

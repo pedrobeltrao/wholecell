@@ -52,7 +52,7 @@ from wholecell.build import LEGACY_NAMES, legacy_rel  # noqa: E402
 ALIAS_TEXT = sorted(LEGACY_NAMES.items(), key=lambda kv: len(kv[0]), reverse=True)   # longest first
 
 SKIP_DIRS = {"logs", "_code", ".snakemake", "_smk"}
-SKIP_FILES = {"snakemake.log", "launch.log", "BUILD_STAMP.json", "MANIFEST.tsv", "MANIFEST.sha256"}
+SKIP_FILES = {"exit.status", "snakemake.log", "launch.log", "BUILD_STAMP.json", "MANIFEST.tsv", "MANIFEST.sha256"}
 TIME_KEYS = {"seconds", "finished", "started", "wall_s", "elapsed_s", "stamp_sha256", "created", "build_tag"}
 TIME_COLUMNS = {"s", "seconds", "wall_s", "elapsed_s"}
 YCT2_TAG_BYTES = slice(60, 64)          # header word 15 (u32 little endian) = first 4 bytes of sha256(build_id)
