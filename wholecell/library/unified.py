@@ -61,6 +61,8 @@ PRESET = dict(
                                                       # whose normal points to the cytoplasm; Jurkat reorient_tm rule)
     cleave=("SIGNAL", "TRANSIT", "PROPEP"),
     min_core=10,                                      # a core of < 10 residues is no core (one sphere)
+    seq_map_min_identity=0.9,                         # AF model sequence != UniProt: features mapped through a pairwise
+                                                      # alignment when >= 90 % of the aligned pairs are identical
 )
 
 AA_MASS = dict(A=71.0788, R=156.1875, N=114.1038, D=115.0886, C=103.1388, E=129.1155, Q=128.1307, G=57.0519,
@@ -437,6 +439,77 @@ def chains_from_af(st, accs):
     return out
 
 
+# ------------------------------------------------------------------ sequence mapping (AF model vs UniProt sequence)
+_NW = []
+
+
+def _nw_semiglobal(a, b, match=2, mismatch=-1, gap=-3):
+    """global alignment of a (model) to b (UniProt) with free end gaps in b; returns ai (index in b of each residue of
+    a, -1 = insertion)"""
+    if not _NW:
+        _NW.append(_nw_compile())
+    A = np.frombuffer(a.encode(), np.uint8); B = np.frombuffer(b.encode(), np.uint8)
+    return _NW[0](A, B, match, mismatch, gap)
+
+
+def _nw_compile():
+    import numba
+
+    @numba.njit(cache=False)
+    def _run(A, B, match, mismatch, gap):
+        n, m = len(A), len(B)
+        H = np.zeros((n + 1, m + 1), np.int32)
+        T = np.zeros((n + 1, m + 1), np.int8)          # 0 diag, 1 up (gap in b: a residue inserted), 2 left (gap in a)
+        for i in range(1, n + 1):
+            H[i, 0] = H[i - 1, 0] + gap; T[i, 0] = 1
+        for j in range(1, m + 1):
+            H[0, j] = 0; T[0, j] = 2                   # free leading gap in a (model starts later in b)
+        for i in range(1, n + 1):
+            for j in range(1, m + 1):
+                s = H[i - 1, j - 1] + (match if A[i - 1] == B[j - 1] else mismatch)
+                u = H[i - 1, j] + gap
+                l = H[i, j - 1] + (0 if i == n else gap)   # free trailing gap in a
+                if s >= u and s >= l:
+                    H[i, j] = s; T[i, j] = 0
+                elif u >= l:
+                    H[i, j] = u; T[i, j] = 1
+                else:
+                    H[i, j] = l; T[i, j] = 2
+        out = -np.ones(n, np.int64)
+        i, j = n, m
+        while i > 0:
+            t = T[i, j] if j > 0 else 1
+            if t == 0:
+                out[i - 1] = j - 1; i -= 1; j -= 1
+            elif t == 1:
+                i -= 1
+            else:
+                j -= 1
+        return out
+    return _run
+
+
+def map_to_uniprot(aa, useq, min_identity=0.9):
+    """UniProt numbering of a model sequence that differs from the UniProt sequence (isoform / sequence version):
+    pairwise alignment (free end gaps in UniProt); residues without a UniProt counterpart take the preceding mapped
+    number. Returns (resnum array or None, dict(note, identity, aligned))"""
+    ai = _nw_semiglobal(aa, useq)
+    al = ai >= 0
+    if al.sum() < max(10, 0.5 * len(aa)):
+        return None, dict(note=f"seq_map failed: {int(al.sum())}/{len(aa)} aligned", identity=0.0, aligned=int(al.sum()))
+    ident = float(np.mean([aa[i] == useq[j] for i, j in zip(np.nonzero(al)[0], ai[al])]))
+    note = f"seq_map {int(al.sum())}/{len(aa)} aligned, identity {ident:.3f}, {int((~al).sum())} inserted, {len(useq) - int(al.sum())} UniProt residues unmatched"
+    if ident < min_identity:
+        return None, dict(note="failed: " + note, identity=ident, aligned=int(al.sum()))
+    rn = np.empty(len(aa), np.int64)
+    last = int(ai[al][0]) + 1
+    for i, j in enumerate(ai):
+        if j >= 0:
+            last = int(j) + 1
+        rn[i] = last
+    return rn, dict(note=note, identity=ident, aligned=int(al.sum()))
+
+
 # ------------------------------------------------------------------ core of one entry
 def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
     """cleaved-peptide removal, sequence check, TM / side masks, disorder mask. Returns dict with the kept chain arrays
@@ -444,12 +517,19 @@ def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
     f = feat or {}
     L = len(ch.resnum)
     seq_ok = True
+    seq_map = ""
     useq = f.get("seq", "")
     if useq and L:
         idx = ch.resnum - 1
         ok = (idx >= 0) & (idx < len(useq))
         match = np.array([useq[i] == a for i, a in zip(idx[ok], ch.aa[ok])]) if ok.any() else np.zeros(0, bool)
         seq_ok = bool(ok.all() and (match.mean() if len(match) else 0) >= 0.9)
+        if not seq_ok and af:                             # AF model of another sequence version: map by alignment
+            rn2, st = map_to_uniprot("".join(ch.aa), useq, P.get("seq_map_min_identity", 0.9))
+            seq_map = st["note"]
+            if rn2 is not None:
+                ch = Chain(ch.xyz, rn2, ch.plddt, ch.aa, ch.acc, ch.kind)
+                seq_ok = True
     cut = np.zeros(L, bool)
     cut_kinds = []
     if cleave and seq_ok:
@@ -500,7 +580,7 @@ def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
                     cutm |= (tail >= a) & (tail <= b)
             unc = int((~cutm).sum())
     return dict(xyz=xyz, resnum=rn, plddt=pl, aa=aa, kind=kd, tm=tm, tmseg=tmseg, side=side, dis=dis, cls=cls,
-                D=D, n_cut=int(cut.sum()), cut=";".join(cut_kinds), seq_ok=seq_ok, barrel=barrel,
+                D=D, n_cut=int(cut.sum()), cut=";".join(cut_kinds), seq_ok=seq_ok, seq_map=seq_map, barrel=barrel,
                 signal=any(k == "SIGNAL" for k, _, _ in f.get("cleaved", [])), acc=ch.acc,
                 length=int(f.get("length") or 0), mass_core=mass_core, mass_all=mass_all, uncovered=unc,
                 model_last=int(ch.resnum.max()) if L else 0)
@@ -665,7 +745,8 @@ def assemble(preps, src, membrane="auto", P=PRESET, orient_kw=None, ident=""):
                 membrane="TM" if memb else "", n_res=n_res + n_unc, n_explicit=int(core.sum()),
                 n_coarse=int((~core).sum()) + n_unc, n_uncovered=n_unc, n_blobs=len(blobs),
                 n_cut=int(sum(p["n_cut"] for p in preps)), cut="|".join(p["cut"] for p in preps if p["cut"]),
-                seq_ok=all(p["seq_ok"] for p in preps), D=int(sum(p["D"] for p in preps)),
+                seq_ok=all(p["seq_ok"] for p in preps), seq_map="|".join(p.get("seq_map", "") for p in preps if p.get("seq_map")),
+                D=int(sum(p["D"] for p in preps)),
                 tree_per=per, n_core_spheres=len(tr), n_spheres=len(R_), mass_kda=round(total_kda, 3),
                 core_kda=round(kda_core, 3), tree_ratio_core=round(ratio, 3) if ratio == ratio else float("nan"),
                 tree_ratio_total=round(vol_tree / max(total_kda * P["vol_per_kda"], 1.0), 3) if vol_tree == vol_tree else float("nan"),

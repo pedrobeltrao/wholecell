@@ -12,6 +12,8 @@
   test_tm_cleaved            a TRANSMEM segment inside a cleaved GPI propeptide is dropped (soluble entry)
   test_packed_roundtrip      PackedLib write / load_packed / pack trees layout
   test_hook_and_mode         core_structures assembly hook registered; library.mode unified dispatches
+  test_seq_map               AF model sequence != UniProt: UniProt numbering through a pairwise alignment (insertion
+                             takes the preceding number; a different protein is not mapped)
   test_access_packed         wholecell.library.access: packed library of a build (manifest of packed references, species
                              ledger names, np.load-style entries, folder-style load_named) and per-file builds unchanged
 """
@@ -153,6 +155,17 @@ def test_hook_and_mode():
         stage.run({"library": {"mode": "nope"}}, "/nonexistent")
     except ValueError as e:
         assert "'unified'" in str(e)
+
+
+def test_seq_map():
+    rng = np.random.default_rng(3)
+    u = "".join(rng.choice(list("ACDEFGHIKLMNPQRSTVWY"), 200))
+    model = u[:50] + "GGGG" + u[50:180]                   # 4-residue insertion, 20 C-terminal residues missing
+    rn, st = U.map_to_uniprot(model, u)
+    assert rn is not None and st["identity"] == 1.0
+    assert list(rn[:50]) == list(range(1, 51)) and list(rn[50:54]) == [50] * 4 and list(rn[54:]) == list(range(51, 181))
+    other = "".join(rng.choice(list("ACDEFGHIKLMNPQRSTVWY"), 200))
+    assert U.map_to_uniprot(other, u)[0] is None
 
 
 def test_access_packed():
