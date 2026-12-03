@@ -101,7 +101,6 @@ inventory:
       data:
         machines: plugins/jurkat/data/assembly/unified/machines.tsv            # PDB list (rev. 2026-12-03)
         paralog_families: plugins/jurkat/data/assembly/unified/paralog_families.tsv
-        shared_subunits: plugins/jurkat/data/assembly/unified/shared_subunits.tsv
         histone_classes: plugins/jurkat/data/assembly/unified/histone_classes.tsv
         nucleosome_count_json: inv_chromatin_v8_json
         homo_oligomer_exclude_regex: '^(ACTB|ACTG1|ACTA[12]|ACTC1|TUB[AB]\w*|SPT[AB]\w*|LMN[AB]\w*|VIM|KRT\d+\w*|SEPTIN\d+|NEFL|DES)$'

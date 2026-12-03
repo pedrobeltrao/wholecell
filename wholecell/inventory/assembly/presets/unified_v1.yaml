@@ -40,7 +40,8 @@ af_quality:                      # one AFDB gate (B2): AFDB flag (max ipSAE >= 0
   pdockq2_min: 0.23
   iptm_min: 0.5                  # annotated dimers (PDB state 2): ipTM >= 0.5 only
 
-complex_portal:
+complex_portal:                  # no skip rule (Pedro 2026-12-03 v7): in copies x mass order, each complex takes the subunit
+                                 # copies still free (copies rule on the remaining pool); overlapping variants share the pools
   ing_id: cpx_name               # cpx_name: CPX_<n>_<name> (yeast layout) | cpx: the Complex Portal id (Jurkat layout)
   min_copies: 1.0
   require_orientable_tm: true    # membrane assemblies must orient (structure hook; no hook = accepted, decided later)

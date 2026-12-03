@@ -127,6 +127,5 @@ inventory:
         machines: plugins/yeast/data/assembly/unified/machines.tsv            # PDB list (rev. 2026-12-03)
         paralog_families: plugins/yeast/data/assembly/unified/paralog_families.tsv
         preribosomes: plugins/yeast/data/assembly/unified/preribosomes.tsv
-        shared_subunits: plugins/yeast/data/assembly/unified/shared_subunits.tsv
         histone_classes: plugins/yeast/data/assembly/histone_classes.tsv
         homo_oligomer_exclude_regex: '^(ACT1|TUB[1-4]|CDC3|CDC10|CDC11|CDC12|SHS1)$'   # filament proteins (as Jurkat)

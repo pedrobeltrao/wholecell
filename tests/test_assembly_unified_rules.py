@@ -107,6 +107,26 @@ def test_2d_two_measured_types_limiting_partner():
     assert st2.copies_rule([("A", 2.0, ["A"])], "homo")["n"] == 500.0                     # single type: unchanged
 
 
+def test_2f_remaining_pool_no_skip_rule():
+    # rev. v7 (Pedro 2026-12-03): no skip rule; a later complex is built from the copies still free. CapZ-like case:
+    # a small complex (dynactin) takes some CAPZB, the abundant capping protein is built from what is left
+    st = _state({"CAPZA1": (1.5e6, True, True, 3e4, "P1"), "CAPZB": (1.4e6, True, True, 3e4, "P2"),
+                 "DCTN1": (7e4, True, True, 1.4e5, "P3"), "DCTN2": (8e4, True, True, 4.4e4, "P4")})
+    r = st.copies_rule([(g, 1.0, [g]) for g in ("DCTN1", "DCTN2", "CAPZB")], "dynactin")     # 3 measured: median 8e4
+    st.add(dict(ing_id="DYN", kind="complex", sub={"DCTN1": 1.0, "DCTN2": 1.0, "CAPZB": 1.0}, copies=r["n"],
+                struct_src="pdb", comp_weights={"cytosol": 1.0}), raise_ok=r["raise_map"])
+    r2 = st.copies_rule([(g, 1.0, [g]) for g in ("CAPZA1", "CAPZB")], "capz")                 # pair: the smaller leftover
+    assert abs(r2["n"] - (1.4e6 - 8e4)) < 1e-6 and r2["excluded"] == []
+    # a measured subunit exhausted by earlier complexes limits a pair (not built) and is left out with >= 3 measured types
+    st.free["CAPZB"] = 0.0
+    assert st.copies_rule([(g, 1.0, [g]) for g in ("CAPZA1", "CAPZB")], "capz2")["n"] == 0.0
+    st.free.update(DCTN1=7e4, DCTN2=8e4)
+    r3 = st.copies_rule([(g, 1.0, [g]) for g in ("DCTN1", "DCTN2", "CAPZB")], "dyn2")
+    assert r3["excluded"] == ["CAPZB"] and r3["n"] == 7e4
+    import inspect
+    assert "overlaps an earlier assembly" not in inspect.getsource(U.complex_portal)
+
+
 def test_2c_measured_by_rule_prefix():
     o = AS.options({"preset": "unified_v1"})
     assert "under_detected" not in AS.NEEDS_UNIFIED[2] and "measured_sources" not in o["trust"]

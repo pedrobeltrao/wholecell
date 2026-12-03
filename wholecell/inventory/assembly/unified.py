@@ -12,7 +12,8 @@ Steps (core; a cell inserts plugin steps between them, e.g. the yeast pre-riboso
   machines_geometry   listed machines whose copies come from the geometry (nucleosomes, NPCs): copies fixed, every
                       subunit consumed, shortfalls raised (rule geometry_count)
   machines            the other listed machines (ribosome, proteasome, ...): the copies rule
-  complex_portal      Complex Portal, copies x mass descending, skip_if_used (+ data.shared_subunits), copies rule;
+  complex_portal      Complex Portal, copies x mass descending; each complex from the subunit copies still free when its
+                      turn comes (no skip rule, Pedro 2026-12-03 v7; overlapping variants share the pools), copies rule;
                       structure: two-protein 1:1 complexes -> AFDB model (when present and passing), else the best PDB
                       entry (mass coverage, residue coverage, resolution)
   homo_oligomers      PDB state (own chains of single-protein entries) >= 3 -> PDB; dimers -> AFDB homodimer when it
@@ -946,7 +947,6 @@ def complex_portal(st):
     o, so = st.o["complex_portal"], st.o["complex_portal"]["structure"]
     log = st.ctx.say
     cp = pd.read_csv(st.frozen("complex_portal"), sep="\t")
-    shared = set(read_curated(st.data["shared_subunits"]).gene) if st.data.get("shared_subunits") else set()
     builder = st.hook(so["builder"]) if so.get("builder") else None
     het = af_table(st, "afdb_heterodimers", "hetero")
     het_ok = {}
@@ -965,15 +965,14 @@ def complex_portal(st):
         r["mass_per_cell"] = est["n"] * _lsum(st.mass.get(g, 0) * s for g, s in r["sub"].items())
     rows.sort(key=lambda r: (-r["mass_per_cell"], r["cpx"]))
     tried = []
-    used = st.used_genes()
     acc_of = st.acc
     for r in rows:
         sub = r["sub"]
         rec = dict(complex_ac=r["cpx"], name=r["name"], n_types=len(sub), outcome="", struct_src="", struct_id="",
                    coverage=None, copies=0.0, excluded="", untrusted_raised="", raised_trusted="", uncovered="",
                    not_in_inventory=";".join(r["not_in_inventory"]), dropped_chains="", label="")
-        if (set(sub) & used) - shared:
-            rec["outcome"] = "overlaps an earlier assembly"; tried.append(rec); continue
+        if any(a.get("cpx") == r["cpx"] for a in st.asm.values()):     # the same complex is a listed machine (Jurkat ids)
+            rec["outcome"] = "built as a listed machine"; tried.append(rec); continue
         nexp = st.not_expressed(sub)
         if nexp:
             rec["outcome"] = f"subunit not expressed ({';'.join(nexp[:5])})"; tried.append(rec); continue
@@ -1057,7 +1056,6 @@ def complex_portal(st):
                          dropped_chains=[])))
         st.add(a, raise_ok={g: cr["raise_map"].get(g, "untrusted_subunit") for g in psub if g in cr["raise_map"]},
                raise_reason=f"{r['cpx']}: raised to the complex count")
-        used |= set(psub)
         rec.update(outcome="added", copies=n, label=label, dropped_chains=json.dumps(a["dropped_chains"]))
         tried.append(rec)
     T = pd.DataFrame(tried)
