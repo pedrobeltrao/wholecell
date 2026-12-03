@@ -55,8 +55,8 @@ inventory:
       preset: unified_v1
       overrides:
         secms: {source_id: jurkat_final}
-        complex_portal: {ing_id: cpx, structure: {source: sifts_index, builder: core_structures}}
-        homo_oligomers: {state_source: pdb_consensus, builder: core_structures}
+        complex_portal: {ing_id: cpx, structure: {builder: core_structures}}
+        homo_oligomers: {builder: core_structures}
         heterodimers: {builder: core_structures}
         compartment_check:
           keep: [SKP1-FBXL12, ASB9-ELOC, WSB1-ELOC, RTKN-RHOC, RTKN-CDC42, UQCC1-UQCC2, BCL2L2-BMF, BCL2A1-BCL2L11,
@@ -69,7 +69,6 @@ inventory:
         pdb_dir: inv_pdb_assemblies
         sifts: inv_sifts
         out: build:inventory/assembly/structures
-      pdb_entity_cache: "{data_root}/data/inputs_cache/pdb_entity_uniprot_human_2026-12-03.json"
       workers: 8
       inputs:
         protein_table: build:inventory/v0/inventory_v0.tsv
@@ -89,15 +88,12 @@ inventory:
         afdb_models_extra: next_afdb_complex_models_extra   # an AF pair without a model file does not pass (part C)
         af_pdb_interface: next_af_pdb_interface          # B2 guard (part B)
       data:
-        curated_machines: plugins/jurkat/data/assembly/unified/curated_machines.tsv
-        curated_machine_subunits: plugins/jurkat/data/assembly/unified/curated_machine_subunits.tsv
-        free_pool_caps: plugins/jurkat/data/assembly/unified/free_pool_caps.tsv
-        free_pool_cap_exceptions: plugins/jurkat/data/assembly/unified/free_pool_cap_exceptions.tsv
-        under_detected: plugins/jurkat/data/assembly/unified/under_detected.tsv
+        machines: plugins/jurkat/data/assembly/unified/machines.tsv            # PDB list (rev. 2026-12-03)
+        paralog_families: plugins/jurkat/data/assembly/unified/paralog_families.tsv
         shared_subunits: plugins/jurkat/data/assembly/unified/shared_subunits.tsv
         histone_classes: plugins/jurkat/data/assembly/unified/histone_classes.tsv
         nucleosome_count_json: inv_chromatin_v8_json
-        homo_oligomer_exclude_regex: '^(ACT[BG]1|ACTA[12]|ACTC1|TUB[AB]\w*|SPT[AB]\w*|LMN[AB]\w*|VIM|KRT\d+\w*|SEPTIN\d+|NEFL|DES)$'
+        homo_oligomer_exclude_regex: '^(ACTB|ACTG1|ACTA[12]|ACTC1|TUB[AB]\w*|SPT[AB]\w*|LMN[AB]\w*|VIM|KRT\d+\w*|SEPTIN\d+|NEFL|DES)$'
         apex_check_exclude:
           - uniprot: P10809
             gene: HSPD1

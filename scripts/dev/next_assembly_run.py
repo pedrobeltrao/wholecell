@@ -25,10 +25,7 @@ sys.path.insert(0, REPO)
 sys.path.insert(0, os.path.join(REPO, "scripts", "dev"))
 from assembly_regression_check import V9, V10, link_inputs, yeast_engine  # noqa: E402
 
-YEAST_LIB_FILES = ["preribosomes.json", "preribo_90S.npz", "preribo_60S_nucleolar.npz", "preribo_60S_nucleoplasm.npz",
-                   "preribo_60S_cytoplasm.npz", "preribo_40S.npz", "ribosome_80S.npz", "er_ribosomes.json",
-                   "ribosome_80S_Ssh1.npz", "ribosome_80S_Sec61.npz", "mitoribosome_74S_IM.json", "mitoribosome_74S_IM.npz",
-                   "actin_branch.json", "Arp23.npz", "CP_cap.npz", "F_actin.npz"]
+YEAST_LIB_FILES = []      # rev. 2026-12-03: no engine library entries are read (machines and pre-ribosomes from the PDB builder)
 
 
 def main(cell, out, extra=None):
