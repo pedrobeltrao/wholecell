@@ -231,3 +231,46 @@ def x5_ingredients(ctx):
 
 x5_ingredients.PREV = ["assembly/ingredients.csv"]
 register("inventory_builder", "yeast.x5_ingredients")(x5_ingredients)
+
+
+def x5_ingredients_labelled(ctx):
+    """yeast.x5_ingredients with correct structure-source labels (next build, plan B4; v9 keeps yeast.x5_ingredients):
+    AFDB heterodimers ('<a>_<b>_het', assembly/heterodimers.csv accepted rows) -> kind afdb_heterodimer, struct_src
+    afdb_complex:<model>, stoich 1;1; homo-oligomers ('<gene>__homo', assembly/oligomers.csv) -> kind afdb_homodimer
+    (struct_src afdb_complex:<model>, stoich 2) or oligomer (pdb:<id>, stoich n) by the decision recorded there;
+    the inventory's 'afdb_monomer:' label is kept for monomers only. Copies, masses and row order unchanged."""
+    import re
+    import pandas as pd
+    out = x5_ingredients(ctx)
+    H = pd.read_csv(ctx.need("assembly/heterodimers.csv"))
+    H = H[H.decision == "accepted"]
+    het = {re.sub(r"\W+", "_", f"{a}-{b}").replace("-", "_") + "_het": m for a, b, m in zip(H.a, H.b, H.model)}
+    Ol = pd.read_csv(ctx.need("assembly/oligomers.csv"), keep_default_na=False)
+    import json as _json
+    omap = _json.load(open(ctx.need("assembly/oligo_map.json")))   # gene -> [library id, chains]
+    homo = {}
+    for r in Ol.itertuples():
+        m = re.match(r"AF dimer (AF-\d+)", str(r.decision)); p = re.match(r"PDB (\w+)(?: \((\d+)-mer\))?", str(r.decision))
+        if m:
+            homo[f"{r.ing_id}__homo"] = ("afdb_homodimer", f"afdb_complex:{m.group(1)}", "2")
+        elif p:
+            n = p.group(2) or (str(int(omap[r.ing_id][1])) if r.ing_id in omap else "")
+            homo[f"{r.ing_id}__homo"] = ("oligomer", f"pdb:{p.group(1)}", n)
+    k_het = out.ing_id.isin(het)
+    out.loc[k_het, "struct_src"] = "afdb_complex:" + out.loc[k_het, "ing_id"].map(het)
+    out.loc[k_het, "kind"] = "afdb_heterodimer"
+    out.loc[k_het, "stoich"] = "1;1"
+    for i, (kind, src, n) in homo.items():
+        sel = out.ing_id == i
+        if sel.any():
+            out.loc[sel, "kind"] = kind; out.loc[sel, "struct_src"] = src
+            if n:
+                out.loc[sel, "stoich"] = n
+    ctx.say(f"yeast.x5_ingredients_labelled: {int(k_het.sum())} heterodimers -> afdb_complex, "
+            f"{int(out.ing_id.isin(homo).sum())} homo-oligomers relabelled")
+    return out
+
+
+x5_ingredients_labelled.PREV = ["assembly/ingredients.csv", "assembly/heterodimers.csv", "assembly/oligomers.csv",
+                                "assembly/oligo_map.json"]
+register("inventory_builder", "yeast.x5_ingredients_labelled")(x5_ingredients_labelled)

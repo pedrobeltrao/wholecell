@@ -208,6 +208,7 @@ def _check_ingredient_steps(o, steps, name):
     if not steps or steps[0] != "curated_machines":
         raise AssemblyConfigError(f"{KEY} (preset {name}) steps: with pools: ingredients the list starts with "
                                   f"curated_machines (it makes the ingredient table); got {steps}")
+    from ...library import hook as _core_hook  # noqa: F401  (registers the core structure hook `core_structures`)
     hooks = registry.names("assembly_hook")
     for k in ("curated_machines.legacy_oligomers_require_library", "complex_portal.structure.builder",
               "afdb_heterodimers.builder", "pdb_homo_oligomers.builder"):

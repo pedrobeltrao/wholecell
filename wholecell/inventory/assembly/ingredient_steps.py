@@ -71,6 +71,7 @@ class IngredientState:
     def hook(self, name):
         if name not in self._hooks:
             from ... import registry
+            from ...library import hook as _core_hook  # noqa: F401  (registers `core_structures`)
             h = registry.get("assembly_hook", name)
             self._hooks[name] = h(self) if isinstance(h, type) else h
         return self._hooks[name]
