@@ -256,7 +256,9 @@ class UnifiedState(IngredientState):
             # the others below it and the untrusted ones are raised to it (raise_map); >= 2 unit types must remain
             med = float(np.median([avail[u] for u in trusted]))
             out["median_trusted"] = med
-            out["excluded"] = [u for u in trusted if avail[u] * float(ro["outlier_ratio"]) < med]
+            req = set(ro.get("required_subunits") or ())     # obligate subunits: raised to the median, never left out
+            out["excluded"] = [u for u in trusted if avail[u] * float(ro["outlier_ratio"]) < med
+                               and not req.intersection(gen[u])]
             keep = [u for u, _, _ in units if u not in out["excluded"]]
             if len(keep) < min(2, len(units)):          # a homo-oligomeric machine (one unit) is fine
                 out["why"] = f"< 2 subunit types left after leaving out {out['excluded']}"
@@ -266,7 +268,9 @@ class UnifiedState(IngredientState):
             out["n"] = med
             out["limiting"] = None
             out["raised_trusted"] = [u for u in trusted if u not in out["excluded"] and avail[u] < med]
-            out["raise_map"] = {g: ("untrusted_subunit" if u in untrusted else "median_rule") for u in keep for g in gen[u]}
+            out["raise_map"] = {g: ("untrusted_subunit" if u in untrusted else
+                                    "required_subunit" if req.intersection(gen[u]) and avail[u] * float(ro["outlier_ratio"]) < med
+                                    else "median_rule") for u in keep for g in gen[u]}
             if record:
                 self.rule_rows.append(_rule_row(self.step, out, avail))
             return out

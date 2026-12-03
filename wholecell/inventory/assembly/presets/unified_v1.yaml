@@ -19,6 +19,8 @@ copies_rule:                     # A5 revised (Pedro 2026-12-03): median rule
                                  # ones are raised to it (ledger 'raise', rules median_rule / untrusted_subunit); excess free.
                                  # (method trusted_min: the first unified rule - min over trusted, 4x outliers left out / cap)
   outlier_ratio: 4.0
+  required_subunits: [CD247]     # obligate subunits raised to the median instead of left out (Pedro 2026-12-03): CD3 zeta is
+                                 # required for surface TCR-CD3 (Sussman 1988; Call 2002); 16 kDa, likely under-detected by MS
   max_exclude_mass_frac: 0.10    # trusted_min only
 
 compartment_check:               # A8: one class check for every assembly (machines, complexes, oligomers, dimers)
