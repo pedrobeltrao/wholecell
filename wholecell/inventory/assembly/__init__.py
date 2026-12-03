@@ -36,7 +36,9 @@ and assembly_steps.json.
 Presets: legacy_v7 (Jurkat v7, exact: B3/B4 md5), legacy_x5 (yeast port build s0 assembly tables, exact:
 scripts/dev/assembly_x5_check.py), x5_secms (legacy_x5 + the SEC-fed rules of legacy_v7: homo-oligomer / AF homodimer
 shares, SEC co-elution or STRING heterodimer evidence; Step 3, docs/unification_criteria/step3_yeast_secms_assembly.md).
-run_standalone() runs a step list outside a build (checks).
+Preset unified_v1 (pools: unified; next build 2026-12-03): one rule set for both cells on per-gene float pools with
+a copy ledger and a mass-balance gate (unified.py); adapter `assembly_unified` (params inventory.params.assembly_unified).
+run_standalone() runs a step list outside a build (checks; also pools: unified).
 """
 from __future__ import annotations
 
@@ -58,7 +60,7 @@ COMPLEX_STEPS = ("curated_machines", "complex_portal")
 
 # allowed values of the enumerated options ("<step>.<key>[.<key>]"); anything else is a config error
 ENUMS = {
-    "pools": ("inventory", "ingredients"),
+    "pools": ("inventory", "ingredients", "unified"),
     "curated_machines.nucleosome": ("dna_count", "none"),
     "curated_machines.table": ("data",),
     "complex_portal.order": ("priority_then_mass", "mass"),
@@ -171,6 +173,9 @@ def options(params: dict) -> dict:
     if o.get("pools", "inventory") == "ingredients":       # absent = inventory (legacy_v7 json unchanged)
         _check_ingredient_steps(o, steps, name)
         return o
+    if o.get("pools") == "unified":
+        _check_unified_steps(o, steps, name)
+        return o
     for s in steps:
         if s not in DEFAULT_ORDER:
             raise AssemblyConfigError(f"{KEY} (preset {name}) steps: unknown step '{s}' (known: {DEFAULT_ORDER}){_near(s, DEFAULT_ORDER)}")
@@ -219,6 +224,72 @@ def _check_ingredient_steps(o, steps, name):
     o["steps"] = steps
 
 
+UNIFIED_ENUMS = {
+    "complex_portal.structure.source": ("rcsb", "sifts_index"),
+    "homo_oligomers.state_source": ("pdb_consensus", "uniprot_oligomer_n"),
+}
+
+
+def _check_unified_steps(o, steps, name):
+    """pools: unified: core steps of unified.py in their relative order (machines -> Complex Portal -> homo-oligomers ->
+    heterodimers) + registered plugin steps anywhere; hooks must be registered"""
+    from ... import registry
+    from . import unified as U
+    plug = registry.names("assembly_step")
+    for s in steps:
+        if s not in U.STEPS and s not in plug:
+            raise AssemblyConfigError(f"{KEY} (preset {name}) steps: unknown step '{s}' (core: {list(U.STEPS)}; plugin "
+                                      f"steps registered: {plug}){_near(s, list(U.STEPS) + plug)}")
+    core = [s for s in steps if s in U.STEPS]
+    if core != [s for s in U.CORE_ORDER if s in core]:
+        raise AssemblyConfigError(f"{KEY} (preset {name}) steps: the core steps run in the order {U.CORE_ORDER} (got {core})")
+    hooks = registry.names("assembly_hook")
+    for k in ("complex_portal.structure.builder", "homo_oligomers.builder", "heterodimers.builder"):
+        v = _get(o, k)
+        if v and v not in hooks:
+            raise AssemblyConfigError(f"{KEY}.overrides.{k} = '{v}' (preset {name}): not a registered assembly_hook "
+                                      f"(registered: {hooks}){_near(v, hooks)}")
+    for k, allowed in UNIFIED_ENUMS.items():
+        v = _get(o, k)
+        if v not in allowed:
+            raise AssemblyConfigError(f"{KEY}.overrides.{k} = '{v}' (preset {name}): allowed {list(allowed)}{_near(v, allowed)}")
+    o["steps"] = steps
+
+
+# pools: unified (unified.py): inputs required, inputs optional, data optional
+NEEDS_UNIFIED = (["protein_table", "copies_table", "complex_portal", "afdb_heterodimers", "afdb_homodimers"],
+                 ["rcsb_cache", "sifts", "pdb_assemblies", "pdb_resolution", "uniprot_features", "uniprot_full",
+                  "uniprot_reviewed", "string_links", "intact_pairs", "paralog_pairs", "proteome_fasta", "af_pdb_interface", "pdb_assemblies_extra",
+                  "afdb_heterodimers_models", "afdb_homodimers_models"],
+                 ["curated_machines", "curated_machine_subunits", "shared_subunits", "structure_overrides",
+                  "free_pool_caps", "free_pool_cap_exceptions", "under_detected", "histone_classes", "monomeric_families",
+                  "homo_oligomer_audit", "legacy_oligomers", "homo_oligomer_exclude_regex", "apex_check_exclude",
+                  "nucleosome_count_json"])
+
+
+def check_params_unified(params: dict, o: dict):
+    inputs, data = params.get("inputs") or {}, params.get("data") or {}
+    req, opt, dopt = NEEDS_UNIFIED
+    for k in req:
+        if not inputs.get(k):
+            raise AssemblyConfigError(f"inventory.params.assembly_unified.inputs.{k} is required{_near(k, inputs)}")
+    so = o["complex_portal"]["structure"]["source"]
+    need = ["rcsb_cache", "pdb_assemblies"] if so == "rcsb" else ["sifts", "pdb_assemblies", "pdb_resolution"]
+    if o["complex_portal"]["structure"].get("residue_prefilter") == "sifts":
+        need += ["sifts"]
+    if o["homo_oligomers"]["state_source"] == "pdb_consensus":
+        need += ["sifts", "uniprot_reviewed"]
+    for k in need:
+        if not inputs.get(k):
+            raise AssemblyConfigError(f"inventory.params.assembly_unified.inputs.{k} is required by structure source {so}")
+    for k in inputs:
+        if k not in req + opt:
+            raise AssemblyConfigError(f"inventory.params.assembly_unified.inputs.{k}: unknown input{_near(k, req + opt)}")
+    for k in data:
+        if k not in dopt:
+            raise AssemblyConfigError(f"inventory.params.assembly_unified.data.{k}: unknown entry{_near(k, dopt)}")
+
+
 def check_params(params: dict, o: dict, has_secms: bool):
     """every input / data entry the listed steps need is present"""
     inputs, data = params.get("inputs") or {}, params.get("data") or {}
@@ -262,6 +333,37 @@ def _unknown(inputs, data, known_in, known_data):
     for k in data:
         if k not in known_data:
             raise AssemblyConfigError(f"{KEY}.data.{k}: unknown entry (known: {sorted(known_data)}){_near(k, known_data)}")
+
+
+UNIFIED_OUTS = ["ingredients.csv", "assemblies.tsv", "ledger.tsv", "gene_balance.tsv", "copies_rule.tsv", "gate.json",
+                "complexes_tried.csv", "oligomers.csv", "heterodimers.csv", "oligo_map.json", "assembly_steps.json"]
+
+
+def outputs_unified(cfg) -> list[str]:
+    from ... import registry
+    p = (((cfg.get("inventory") or {}).get("params") or {}).get("assembly_unified") or {})
+    o = options(p)
+    plug = set(registry.names("assembly_step"))
+    extra = [f for s in o["steps"] if s in plug for f in getattr(registry.get("assembly_step", s), "outputs", [])]
+    return [f"assembly/{x}" for x in UNIFIED_OUTS + extra]
+
+
+def assembly_unified(ctx):
+    """adapter `assembly_unified` (params inventory.params.assembly_unified, preset unified_v1): the unified assembly
+    (unified.py); a separate adapter name so that a cell switches by `inventory.adapters.assembly` without the
+    legacy assembly_steps params being merged in"""
+    from . import unified as U
+    p = ctx.params("assembly_unified")
+    o = options(p)
+    if o.get("pools") != "unified":
+        raise AssemblyConfigError(f"inventory.params.assembly_unified.preset {o['preset']}: not a pools: unified preset")
+    check_params_unified(p, o)
+    return U.run(ctx, p, o, has_secms=bool((ctx.inv.get("adapters") or {}).get("secms")))
+
+
+assembly_unified.outputs = outputs_unified
+assembly_unified.PREV = []
+register("adapter.assembly", "assembly_unified")(assembly_unified)
 
 
 def outputs(cfg) -> list[str]:
@@ -342,9 +444,14 @@ def run_standalone(out_dir, params, cell="yeast", plugins=(), protein_table=None
     if protein_table:
         params.setdefault("inputs", {})["protein_table"] = protein_table
     o = options(params)
-    check_params(params, o, False)
     os.makedirs(os.path.join(out_dir, "inventory", "assembly"), exist_ok=True)
     ctx = StepContext(cfg, out_dir, "assembly_steps")
+    if o.get("pools") == "unified":
+        from . import unified as U
+        check_params_unified(params, o)
+        has_secms = os.path.exists(os.path.join(out_dir, "inventory", "secms", "secms_protein.tsv"))
+        return U.run(ctx, params, o, has_secms=has_secms)
+    check_params(params, o, False)
     if o.get("pools") != "ingredients":
         raise AssemblyConfigError("run_standalone runs pools: ingredients presets (legacy_v7 runs in a build)")
     return run_ingredients(ctx, params, o)
@@ -353,3 +460,4 @@ def run_standalone(out_dir, params, cell="yeast", plugins=(), protein_table=None
 assembly_steps.outputs = outputs
 assembly_steps.PREV = []
 register("adapter.assembly", "assembly_steps")(assembly_steps)
+from . import unified as _unified  # noqa: E402,F401  (registers inventory_builder assembly.unified)

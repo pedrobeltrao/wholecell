@@ -1,0 +1,17 @@
+# unified_v1: subunits whose measured copies are not trusted (rule A5: they do not limit an assembly and are raised to its count).
+# mtDNA-encoded OXPHOS membrane subunits: hydrophobic, few tryptic peptides, MS under-detection (Geiger 2012 iBAQ: MT-CO1 33 k,
+# MT-CO3 11 k, MT-ND1 8 k vs MT-CO2 862 k; same biology as the yeast list). Replaces the obligate-OXPHOS raise (rule v4.g).
+gene	reason
+MT-ATP6	mtDNA-encoded membrane subunit; MS under-detection
+MT-ATP8	mtDNA-encoded membrane subunit; MS under-detection
+MT-CO1	mtDNA-encoded membrane subunit; MS under-detection (33 k vs MT-CO2 862 k)
+MT-CO2	mtDNA-encoded membrane subunit; MS under-detection
+MT-CO3	mtDNA-encoded membrane subunit; MS under-detection (11 k)
+MT-CYB	mtDNA-encoded membrane subunit; MS under-detection (28 k)
+MT-ND1	mtDNA-encoded membrane subunit; MS under-detection (8 k)
+MT-ND2	mtDNA-encoded membrane subunit; MS under-detection
+MT-ND3	mtDNA-encoded membrane subunit; MS under-detection
+MT-ND4	mtDNA-encoded membrane subunit; MS under-detection
+MT-ND4L	mtDNA-encoded membrane subunit; MS under-detection (imputed)
+MT-ND5	mtDNA-encoded membrane subunit; MS under-detection
+MT-ND6	mtDNA-encoded membrane subunit; MS under-detection

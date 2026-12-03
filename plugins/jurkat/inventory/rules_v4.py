@@ -135,12 +135,21 @@ def apply_v4(ctx, src):
     say(f"[a] single-pass type I/II TM proteins routed to PM: {len(cand)} ingredients")
 
     # b. free CD3 chains
-    tcr = row(K["tcr_complex"]); ntcr = int(I.at[tcr, "copies"]); cap = int(round(CD3_CAP * ntcr))
+    # params copies_in_assembly (unified assembly, next build 2026-12-03): the copy edits of this rule set (b cap, d/e NPC
+    # stoichiometry + free pools, g obligate OXPHOS raise, h dissolution) are assembly rules with ledger rows
+    # (wholecell/inventory/assembly/unified.py: free_pool_cap, NPC machine, trusted-minimum rule, compartment check);
+    # only the localisation edits stay here
+    IN_ASM = bool(p.get("copies_in_assembly"))
+    if IN_ASM:
+        say("copies_in_assembly: copy edits b (cap), d/e, g, h are assembly rules (ledger in assembly/ledger.tsv); skipped here")
+    tcr = None if IN_ASM else row(K["tcr_complex"])
+    ntcr = int(I.at[tcr, "copies"]) if tcr is not None else 0; cap = int(round(CD3_CAP * ntcr))
     for g in CD3:
         i = row(g)
         if i is None: continue
-        c0 = int(I.at[i, "copies"]); c1 = min(c0, cap)
-        chg(i, "copies", c1, f"b: free {g} capped at {CD3_CAP} x TCR-CD3 ({ntcr}); unassembled chains are ER-retained/degraded; surplus removed")
+        if not IN_ASM:
+            c0 = int(I.at[i, "copies"]); c1 = min(c0, cap)
+            chg(i, "copies", c1, f"b: free {g} capped at {CD3_CAP} x TCR-CD3 ({ntcr}); unassembled chains are ER-retained/degraded; surplus removed")
         chg(i, "comp_weights", wjson({"er": 1.0}), "b: unassembled CD3 chains are ER-retained")
 
     def rows_of(key):
@@ -159,43 +168,44 @@ def apply_v4(ctx, src):
     OV.apply(OV_C, find, lambda i, f: json.loads(I0.at[i, f]), put_c)
 
     # d. NPC stoichiometry (7R5K) + e. CPX-4747
-    E = npc_7r5k(ctx.frozen(p["npc_cif"]), K["npc_entity_gene"])
-    gm = inv.mass_da
-    st = E.groupby("gene").chains.sum().to_dict()
-    e98 = E[E.gene == "NUP98"]
-    st["NUP98"] = int(round((e98.chains * e98.entity_fw).sum() / gm["NUP98"]))
-    npc = row("NPC")
-    old_st = dict(zip(I.at[npc, "genes"].split(";"), map(int, I.at[npc, "stoich"].split(";"))))
-    genes = sorted(st, key=lambda g: -st[g] * gm[g])
-    new_mass = float(sum(st[g] * gm[g] for g in genes))
-    chg(npc, "genes", ";".join(genes), "d: NPC composition = PDB 7R5K (the placed library); basket/FG Nups not in 7R5K dropped")
-    chg(npc, "stoich", ";".join(str(st[g]) for g in genes), "d: per-gene chain counts in 7R5K assembly 1 (NUP98 = Nup98+Nup96 precursor equivalents)")
-    chg(npc, "mass_da", new_mass, "d: sum of stoich x full-length gene mass")
-    upsig = up["Signal peptide"].notna(); uptm = topo.Transmembrane.notna()
-    acc = {g: gm_acc for g, gm_acc in inv.uniprot.items()}
-    sf = round(sum(st[g] * gm[g] for g in genes if upsig.get(acc.get(g), False)) / new_mass, 3)
-    chg(npc, "signal_frac", sf, "d: recomputed for the 7R5K composition")
-    chg(npc, "n_tm", int(sum(bool(uptm.get(acc.get(g), False)) for g in genes)), "d: recomputed for the 7R5K composition")
-    chg(npc, "mass_pg", pg(I.at[npc, "copies"], new_mass), "d: mass_da changed")
-    cx = row(K["ranbp2_complex"])
-    if cx is not None and "RANBP2" in I.at[cx, "genes"].split(";"):
-        avail = int(inv.copies["RANBP2"]) - NPC_COPIES * st.get("RANBP2", 0)
-        c0 = int(I.at[cx, "copies"]); c1 = max(0, min(c0, avail))
-        chg(cx, "copies", c1, f"e: RANBP2 inventory {int(inv.copies['RANBP2']):,} - {NPC_COPIES * st.get('RANBP2', 0):,} in NPCs; complex was overdrawn")
-        chg(cx, "mass_pg", pg(c1, I.at[cx, "mass_da"]), "e: copies changed")
-    touched = set(old_st) | set(st) | (set(I.at[cx, "genes"].split(";")) if cx is not None else set())
-    other = {g: 0.0 for g in touched}
-    for i, r in I.iterrows():
-        if r.kind == "protein" or r.ing_id == "NUCLEOSOME": continue
-        for g, s in zip(r.genes.split(";"), r.stoich.split(";")):
-            if g in other: other[g] += r.copies * float(s)
-    for g in sorted(touched, key=lambda g: -st.get(g, 0) * gm.get(g, 0)):
-        tot = int(inv.copies.get(g, 0))
-        i = row(g)
-        f1 = int(max(0, round(tot - other[g])))
-        if i is not None:
-            chg(i, "copies", f1, f"d/e: free pool = inventory {tot:,} - assemblies {int(other[g]):,} (NPC 7R5K stoich {st.get(g, 0)}, was {old_st.get(g, 0)})")
-            chg(i, "mass_pg", pg(f1, I.at[i, "mass_da"]), "d/e: copies changed")
+    if not IN_ASM:                                       # copies_in_assembly: NPC = assembly machine
+        E = npc_7r5k(ctx.frozen(p["npc_cif"]), K["npc_entity_gene"])
+        gm = inv.mass_da
+        st = E.groupby("gene").chains.sum().to_dict()
+        e98 = E[E.gene == "NUP98"]
+        st["NUP98"] = int(round((e98.chains * e98.entity_fw).sum() / gm["NUP98"]))
+        npc = row("NPC")
+        old_st = dict(zip(I.at[npc, "genes"].split(";"), map(int, I.at[npc, "stoich"].split(";"))))
+        genes = sorted(st, key=lambda g: -st[g] * gm[g])
+        new_mass = float(sum(st[g] * gm[g] for g in genes))
+        chg(npc, "genes", ";".join(genes), "d: NPC composition = PDB 7R5K (the placed library); basket/FG Nups not in 7R5K dropped")
+        chg(npc, "stoich", ";".join(str(st[g]) for g in genes), "d: per-gene chain counts in 7R5K assembly 1 (NUP98 = Nup98+Nup96 precursor equivalents)")
+        chg(npc, "mass_da", new_mass, "d: sum of stoich x full-length gene mass")
+        upsig = up["Signal peptide"].notna(); uptm = topo.Transmembrane.notna()
+        acc = {g: gm_acc for g, gm_acc in inv.uniprot.items()}
+        sf = round(sum(st[g] * gm[g] for g in genes if upsig.get(acc.get(g), False)) / new_mass, 3)
+        chg(npc, "signal_frac", sf, "d: recomputed for the 7R5K composition")
+        chg(npc, "n_tm", int(sum(bool(uptm.get(acc.get(g), False)) for g in genes)), "d: recomputed for the 7R5K composition")
+        chg(npc, "mass_pg", pg(I.at[npc, "copies"], new_mass), "d: mass_da changed")
+        cx = row(K["ranbp2_complex"])
+        if cx is not None and "RANBP2" in I.at[cx, "genes"].split(";"):
+            avail = int(inv.copies["RANBP2"]) - NPC_COPIES * st.get("RANBP2", 0)
+            c0 = int(I.at[cx, "copies"]); c1 = max(0, min(c0, avail))
+            chg(cx, "copies", c1, f"e: RANBP2 inventory {int(inv.copies['RANBP2']):,} - {NPC_COPIES * st.get('RANBP2', 0):,} in NPCs; complex was overdrawn")
+            chg(cx, "mass_pg", pg(c1, I.at[cx, "mass_da"]), "e: copies changed")
+        touched = set(old_st) | set(st) | (set(I.at[cx, "genes"].split(";")) if cx is not None else set())
+        other = {g: 0.0 for g in touched}
+        for i, r in I.iterrows():
+            if r.kind == "protein" or r.ing_id == "NUCLEOSOME": continue
+            for g, s in zip(r.genes.split(";"), r.stoich.split(";")):
+                if g in other: other[g] += r.copies * float(s)
+        for g in sorted(touched, key=lambda g: -st.get(g, 0) * gm.get(g, 0)):
+            tot = int(inv.copies.get(g, 0))
+            i = row(g)
+            f1 = int(max(0, round(tot - other[g])))
+            if i is not None:
+                chg(i, "copies", f1, f"d/e: free pool = inventory {tot:,} - assemblies {int(other[g]):,} (NPC 7R5K stoich {st.get(g, 0)}, was {old_st.get(g, 0)})")
+                chg(i, "mass_pg", pg(f1, I.at[i, "mass_da"]), "d/e: copies changed")
 
     # f. curated localisation fixes (top-200 review)
     def setw(i, nw, why, tag):
@@ -222,65 +232,69 @@ def apply_v4(ctx, src):
         setw(i, {"er": 1.0}, f"ER-retrieval C-terminus {sq[-4:]} + signal peptide: ER lumen resident (non-lumen weights pack it in the cytosol)", "kdel")
 
     # g. obligate OXPHOS complexes absorb free core subunits
-    nasm = {}
-    for r in I[I.kind != "protein"].itertuples():
-        for g in set(r.genes.split(";")): nasm[g] = nasm.get(g, 0) + 1
-    gm_ = inv.mass_da
-    for cid in OBLIGATE:
-        ci = row(cid)
-        if ci is None: continue
-        gs = I.at[ci, "genes"].split(";"); ss = [float(x) for x in I.at[ci, "stoich"].split(";")]; N = int(I.at[ci, "copies"])
-        fr = {g: (int(I.at[row(g), "copies"]) if row(g) is not None else 0) for g in gs}
-        ded = [(g, s) for g, s in zip(gs, ss) if nasm.get(g, 0) == 1]
-        if len(ded) < 2: continue
-        imp = np.array([N + fr[g] / s for g, s in ded]); w = np.array([gm_[g] * s for g, s in ded])
-        o = np.argsort(imp); Nmed = imp[o][np.searchsorted(np.cumsum(w[o]) / w.sum(), 0.5)]
-        tot_m = sum(gm_[g] * s for g, s in zip(gs, ss))
-        cap = min((N + fr[g] / s for g, s in zip(gs, ss) if gm_[g] * s >= MAJOR_F * tot_m), default=None)
-        if cap is None: continue
-        Ns = int(round(min(Nmed, cap)))
-        if Ns <= N: continue
-        chg(ci, "copies", Ns, f"g: obligate complex; N = min(subunit-mass-weighted median, lowest major subunit) of (N + free/stoich) over {len(ded)} dedicated subunits (was {N:,})")
-        for g, s in zip(gs, ss):
-            need = (Ns - N) * s; take = min(fr[g], need)
-            if row(g) is not None and take > 0:
-                chg(row(g), "copies", int(round(fr[g] - take)), f"g: free subunit absorbed into {cid} ({N:,} -> {Ns:,} copies)")
-        say(f"[g] {cid}: {N:,} -> {Ns:,} copies")
+    if not IN_ASM:
+        nasm = {}
+        for r in I[I.kind != "protein"].itertuples():
+            for g in set(r.genes.split(";")): nasm[g] = nasm.get(g, 0) + 1
+        gm_ = inv.mass_da
+        for cid in OBLIGATE:
+            ci = row(cid)
+            if ci is None: continue
+            gs = I.at[ci, "genes"].split(";"); ss = [float(x) for x in I.at[ci, "stoich"].split(";")]; N = int(I.at[ci, "copies"])
+            fr = {g: (int(I.at[row(g), "copies"]) if row(g) is not None else 0) for g in gs}
+            ded = [(g, s) for g, s in zip(gs, ss) if nasm.get(g, 0) == 1]
+            if len(ded) < 2: continue
+            imp = np.array([N + fr[g] / s for g, s in ded]); w = np.array([gm_[g] * s for g, s in ded])
+            o = np.argsort(imp); Nmed = imp[o][np.searchsorted(np.cumsum(w[o]) / w.sum(), 0.5)]
+            tot_m = sum(gm_[g] * s for g, s in zip(gs, ss))
+            cap = min((N + fr[g] / s for g, s in zip(gs, ss) if gm_[g] * s >= MAJOR_F * tot_m), default=None)
+            if cap is None: continue
+            Ns = int(round(min(Nmed, cap)))
+            if Ns <= N: continue
+            chg(ci, "copies", Ns, f"g: obligate complex; N = min(subunit-mass-weighted median, lowest major subunit) of (N + free/stoich) over {len(ded)} dedicated subunits (was {N:,})")
+            for g, s in zip(gs, ss):
+                need = (Ns - N) * s; take = min(fr[g], need)
+                if row(g) is not None and take > 0:
+                    chg(row(g), "copies", int(round(fr[g] - take)), f"g: free subunit absorbed into {cid} ({N:,} -> {Ns:,} copies)")
+            say(f"[g] {cid}: {N:,} -> {Ns:,} copies")
 
     # h. dissolve cross-compartment AFDB heterodimers
-    sigs = up["Signal peptide"].notna()
-
-    def cls(g):
-        if bool(topo.Transmembrane.notna().get(inv.uniprot.get(g), False)): return None
-        if bool(sigs.get(inv.uniprot.get(g), False)): return "lumen"
-        i = row(g)
-        w = json.loads(I.at[i, "comp_weights"]) if i is not None and I.at[i, "kind"] == "protein" else {
-            k: float(v) for k, v in (t.split(":") for t in str(inv.compartments.get(g, "cytosol:1")).split(";"))}
-        tot = sum(w.values()) or 1.0
-        mi = w.get("mitochondrion", 0) / tot
-        cy = sum(v for k, v in w.items() if k in ("cytosol", "nucleus", "cytoskeleton", "unassigned", "plasma_membrane")) / tot
-        return "mito" if mi > 0.5 else "cyto" if cy > 0.5 else None
-    BAD = {frozenset(("lumen", "cyto")), frozenset(("lumen", "mito")), frozenset(("mito", "cyto"))}
     drop = []
-    for i in np.nonzero((I.kind == "afdb_heterodimer").values)[0]:
-        g1, g2 = I.at[i, "genes"].split(";")
-        c1, c2 = cls(g1), cls(g2)
-        if None in (c1, c2) or frozenset((c1, c2)) not in BAD or I.at[i, "ing_id"] in KEEP_HET: continue
-        n = int(I.at[i, "copies"]); note = []
-        for g, c in ((g1, c1), (g2, c2)):
-            j = row(g)
-            if j is not None and I.at[j, "kind"] == "protein":
-                chg(j, "copies", int(I.at[j, "copies"]) + n, f"h: + {n:,} copies from dissolved heterodimer {I.at[i, 'ing_id']} ({c1} vs {c2})")
-                if not os.path.exists(f"{LIB}/{g}.npz"): note.append(f"{g}: monomer row but no library")
-            else:
-                note.append(f"{g}: no monomer row, {n:,} copies dropped")
-        log.append(dict(ing_id=I.at[i, "ing_id"], gene=I.at[i, "genes"], field="row", old=f"copies={n}", new="deleted",
-                        reason=f"h: dissolved, partners in incompatible compartments ({g1}={c1}, {g2}={c2})" + (f"; {'; '.join(note)}" if note else "")))
-        drop.append(i)
-    say(f"[h] {len(drop)} heterodimers dissolved")
+    if not IN_ASM:
+        sigs = up["Signal peptide"].notna()
+
+        def cls(g):
+            if bool(topo.Transmembrane.notna().get(inv.uniprot.get(g), False)): return None
+            if bool(sigs.get(inv.uniprot.get(g), False)): return "lumen"
+            i = row(g)
+            w = json.loads(I.at[i, "comp_weights"]) if i is not None and I.at[i, "kind"] == "protein" else {
+                k: float(v) for k, v in (t.split(":") for t in str(inv.compartments.get(g, "cytosol:1")).split(";"))}
+            tot = sum(w.values()) or 1.0
+            mi = w.get("mitochondrion", 0) / tot
+            cy = sum(v for k, v in w.items() if k in ("cytosol", "nucleus", "cytoskeleton", "unassigned", "plasma_membrane")) / tot
+            return "mito" if mi > 0.5 else "cyto" if cy > 0.5 else None
+        BAD = {frozenset(("lumen", "cyto")), frozenset(("lumen", "mito")), frozenset(("mito", "cyto"))}
+        drop = []
+        for i in np.nonzero((I.kind == "afdb_heterodimer").values)[0]:
+            g1, g2 = I.at[i, "genes"].split(";")
+            c1, c2 = cls(g1), cls(g2)
+            if None in (c1, c2) or frozenset((c1, c2)) not in BAD or I.at[i, "ing_id"] in KEEP_HET: continue
+            n = int(I.at[i, "copies"]); note = []
+            for g, c in ((g1, c1), (g2, c2)):
+                j = row(g)
+                if j is not None and I.at[j, "kind"] == "protein":
+                    chg(j, "copies", int(I.at[j, "copies"]) + n, f"h: + {n:,} copies from dissolved heterodimer {I.at[i, 'ing_id']} ({c1} vs {c2})")
+                    if not os.path.exists(f"{LIB}/{g}.npz"): note.append(f"{g}: monomer row but no library")
+                else:
+                    note.append(f"{g}: no monomer row, {n:,} copies dropped")
+            log.append(dict(ing_id=I.at[i, "ing_id"], gene=I.at[i, "genes"], field="row", old=f"copies={n}", new="deleted",
+                            reason=f"h: dissolved, partners in incompatible compartments ({g1}={c1}, {g2}={c2})" + (f"; {'; '.join(note)}" if note else "")))
+            drop.append(i)
+        say(f"[h] {len(drop)} heterodimers dissolved")
 
     # bookkeeping
-    I["copies"] = I.copies.astype(np.int64)
+    if not IN_ASM:                                      # unified assembly: float copies (rounded at pack request time)
+        I["copies"] = I.copies.astype(np.int64)
     for i in set(np.nonzero((I.copies.values != I0.copies.values) | (I.mass_da.values != I0.mass_da.values))[0]):
         I.at[i, "mass_pg"] = pg(I.at[i, "copies"], I.at[i, "mass_da"])
     I = I.drop(index=I.index[drop]).reset_index(drop=True)

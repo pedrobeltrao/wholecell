@@ -1,0 +1,76 @@
+# Next build (2026-12-03), plan part A: the yeast assembly on the unified preset (wholecell/inventory/assembly/unified.py).
+# Config FRAGMENT, not used by any build yet. To try it:
+#     wholecell.config.load("yeast", overrides=yaml.safe_load(open("config/fragments/next_assembly_yeast.yaml")))
+# Standalone check on the v9 inputs: scripts/dev/next_assembly_run.py yeast <out>.
+# Merge notes: the yeast structure hook (yeast_structures, vendored engine) is still called for the decisions it makes
+# (membrane orientability of complexes / dimers / oligomers; library entries of the plugin machines); the pack table
+# builder assembly.unified replaces yeast.x5_ingredients (struct_src per row, B4).
+frozen_inputs:
+  next_uniprot_features_yeast:
+    path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_yeast_features.tsv.gz"
+    md5: 74697a7ec688a7009b2e9b7c2a76a2a4
+    why: "UniProt signal peptides (compartment class check, A8)"
+    kind: annotation
+    url: "https://rest.uniprot.org/uniprotkb/stream (organism 559292, reviewed; fields in hdr_yeast.txt)"
+    version: "UniProt 2026_04 (fetched 2026-12-03)"
+  next_sifts:
+    path: "{data_root}/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz"
+    md5: e57ffdf1c227c8d4d194c7e78d5167b0
+    why: "SIFTS chain -> UniProt residue spans (residue-coverage pre-filter of the PDB selection, B2; = Jurkat inv_sifts)"
+    kind: structure
+    url: "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/pdb_chain_uniprot.tsv.gz"
+    version: "SIFTS 2026-11-01"
+inventory:
+  adapters:
+    assembly: assembly_unified
+  ingredients: assembly.unified
+  params:
+    assembly_unified:
+      preset: unified_v1
+      overrides:
+        secms: {source_id: yeast_final}
+        steps: [machines_geometry, yeast_barrel_monomers, yeast_u_preribosomes, machines, complex_portal, free_pool_cap,
+                yeast_u_er_ribosomes, yeast_u_mitoribosomes, yeast_u_supercomplexes, yeast_u_arp23, yeast_u_f_actin,
+                homo_oligomers, heterodimers]
+        complex_portal: {structure: {source: rcsb, builder: yeast_structures}}
+        homo_oligomers: {state_source: uniprot_oligomer_n, builder: yeast_structures}
+        heterodimers: {builder: yeast_structures, evidence: {string_id: {column: "Gene Names (ordered locus)", prefix: "4932."}}}
+      engine:                            # = assembly_steps.engine of config/cells/yeast.yaml (the build's engine/ layout)
+        root: "build:engine/root"
+        work: "build:engine/work"
+        lib: "build:engine/lib"
+        pdb: "build:engine/pdb"
+        code: "{repo}/plugins/yeast/engine"
+        inputs: "{yeast_root}/inputs"
+        seed: 0
+        nproc: 8
+      inputs:
+        protein_table: build:inventory/yeast/protein_table.parquet
+        copies_table: build:inventory/copies/copies.tsv
+        complex_portal: yeast_pipeline_data/complexportal_559292.tsv
+        intact_pairs: yeast_pipeline_data/intact_pairs.tsv
+        paralog_pairs: yeast_pipeline_data/alliance_yeast_paralog_pairs.csv
+        proteome_fasta: yeast_pipeline_data/uniprot/UP000002311.fasta
+        rcsb_cache: yeast_x5_work_seed/rcsb_cache.json
+        pdb_assemblies: yeast_pdb_cache
+        afdb_heterodimers: yeast_afdb_dimers/heterodimers/candidates.csv
+        afdb_homodimers: yeast_afdb_dimers/homodimers/candidates.csv
+        afdb_heterodimers_models: yeast_afdb_dimers/heterodimers
+        afdb_homodimers_models: yeast_afdb_dimers/homodimers
+        uniprot_features: next_uniprot_features_yeast
+        sifts: next_sifts
+        uniprot_full: inv_yeast_uniprot
+        string_links: "{yeast_root}/yeast_cell_dev_bundle/pipeline/data/string/4932.protein.links.v12.0.txt.gz"
+        af_pdb_interface: "{data_root}/data/derived/next_build_2026-12-03/structures/af_pdb_interface.tsv"   # TODO (B2 guard)
+      data:
+        curated_machines: plugins/yeast/data/assembly/unified/curated_machines.tsv
+        curated_machine_subunits: plugins/yeast/data/assembly/unified/curated_machine_subunits.tsv
+        free_pool_caps: plugins/yeast/data/assembly/unified/free_pool_caps.tsv
+        free_pool_cap_exceptions: plugins/yeast/data/assembly/unified/free_pool_cap_exceptions.tsv
+        under_detected: plugins/yeast/data/assembly/unified/under_detected.tsv
+        shared_subunits: plugins/yeast/data/assembly/unified/shared_subunits.tsv
+        structure_overrides: plugins/yeast/data/assembly/structure_overrides.tsv
+        histone_classes: plugins/yeast/data/assembly/histone_classes.tsv
+        monomeric_families: plugins/yeast/data/assembly/monomeric_families.tsv
+        homo_oligomer_audit: plugins/yeast/data/assembly/homo_oligomer_audit.tsv
+        legacy_oligomers: plugins/yeast/data/assembly/legacy_oligomers.tsv

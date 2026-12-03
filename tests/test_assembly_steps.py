@@ -269,6 +269,43 @@ def test_testcell_step_list():
         assert j["preset"] == "legacy_v7" and j["steps"] == ["secms_fractions"]
 
 
+def test_unified_rules():
+    """unified preset: trusted-minimum copies rule (4x outlier left out / cap), untrusted raise, ledger + gate (A5, A9)"""
+    import types
+    from wholecell.inventory.assembly import unified as U
+    o = AS.options({"preset": "unified_v1"})
+    assert o["pools"] == "unified" and o["steps"][0] == "machines_geometry"
+    st = types.SimpleNamespace(o=o, step="t", rule_rows=[], ledger=[], asm={},
+                               free={"A": 1000.0, "B": 900.0, "C": 100.0, "D": 5.0, "E": 1100.0},
+                               trusted={"A": True, "B": True, "C": True, "D": False, "E": True},
+                               mass={"A": 50e3, "B": 50e3, "C": 5e3, "D": 10e3, "E": 50e3}, ntm={}, w={})
+    st.inv0 = dict(st.free)
+    for m in ("_row", "raise_", "drop", "add", "copies_rule", "mass_weighted", "in_assemblies", "release", "transfer"):
+        setattr(st, m, types.MethodType(getattr(U.UnifiedState, m), st))
+    units = [(g, 1.0, [g]) for g in "ABCD"]
+    r = st.copies_rule(units, "x")
+    assert r["excluded"] == ["C"] and r["n"] == 900.0 and r["untrusted"] == ["D"]      # C: 9x below, 5% of the mass
+    st.mass["C"] = 50e3
+    r2 = st.copies_rule(units, "y")
+    assert r2["capped_by"] == ["C"] and r2["n"] == 100.0                                 # too heavy to leave out: caps
+    st.add(dict(ing_id="X", kind="complex", sub={"A": 1.0, "B": 1.0, "D": 1.0}, copies=r["n"], struct_src="pdb:1abc",
+                comp_weights={"cytosol": 1.0}), raise_ok={"D"})
+    assert st.free["B"] == 0.0 and st.free["D"] == 0.0
+    raised = sum(x["delta_copies"] for x in st.ledger if x["kind"] == "raise")
+    assert abs(raised - 895.0) < 1e-9
+    try:
+        st.add(dict(ing_id="Y", kind="complex", sub={"A": 1.0, "B": 1.0}, copies=10.0, struct_src="pdb:1abc",
+                    comp_weights={"cytosol": 1.0}))
+        raise AssertionError("a trusted shortfall must not be raised")
+    except ValueError:
+        pass
+    st.drop("E", 100.0, "free_pool_cap:test", "test")
+    inasm = st.in_assemblies()
+    for g in "ABCDE":
+        led = {k: sum(x["delta_copies"] for x in st.ledger if x["gene"] == g and x["kind"] == k) for k in ("raise", "drop")}
+        assert abs(st.inv0[g] + led["raise"] + led["drop"] - inasm.get(g, 0.0) - st.free[g]) < 1e-9, g
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -1,0 +1,69 @@
+# Assembly preset unified_v1 (next build, 2026-12-03; PLANNING_NOTES "2026-12-02 PLAN revision: unified rules" part A and
+# "2026-12-03 DECISIONS"): ONE rule set for Jurkat and yeast on the unified pool model (wholecell/inventory/assembly/unified.py).
+# Cell data (curated machines, free-pool caps, under-detected list, shared subunits, compartment keep list) comes from
+# inventory.params.assembly_unified.{inputs, data}; cell plugin steps are inserted by the cell's `steps` override (core
+# steps keep this relative order). Old presets (legacy_v7, legacy_x5, x5_secms) are unchanged and still reproduce v10 / v9.
+pools: unified
+steps: [machines_geometry, machines, complex_portal, free_pool_cap, homo_oligomers, heterodimers]
+secms: {source_id: null, condition: null, replicate: null}    # SEC-MS run feeding the shares / pair evidence
+
+trust:                           # A5: trusted = directly measured (DECISION 2026-12-03; no replicate requirement)
+  measured_sources: [geiger, paxdb]                     # copies-table `source` values that are a measurement
+  untrusted_rule_prefixes: [impute., absent., missing., adjust.v8.copy_fixes]   # imputed / zero / override
+  min_mass_kda: null             # sensitivity option (plan 2026-12-02 "optionally < 15 kDa = untrusted"): off
+                                 # + data.under_detected (curated, with evidence: mtDNA-encoded membrane subunits)
+
+copies_rule:                     # A5: copies = min over trusted subunits of free / stoich
+  outlier_ratio: 4.0             # a trusted subunit > 4x below the median of the other trusted subunits ...
+  max_exclude_mass_frac: 0.10    # ... is left out when its mass share < 0.10 (and >= 2 types remain), else it caps
+
+compartment_check:               # A8: one class check for every assembly (machines, complexes, oligomers, dimers)
+  classes: {mito: [mitochondrion, mito_matrix, mito_IMS],
+            cyto: [cytosol, nucleus, nucleoplasm, nucleolus, cytoskeleton, unassigned, plasma_membrane]}
+  min_share: 0.5                 # class = the one holding > 0.5 of a soluble subunit's weights (Jurkat v4.h rule)
+  signal_peptide: lumen          # soluble subunits with a UniProt signal peptide; transmembrane subunits not checked
+  incompatible: [[lumen, cyto], [lumen, mito], [mito, cyto]]
+  keep: []                       # cell data: pairs / assembly ids exempted (evidence in the cell config)
+
+af_quality:                      # one AFDB gate (B2): AFDB flag (max ipSAE >= 0.6 and max pDockQ2 >= 0.23) + ipTM >= 0.5
+  ipsae_min: 0.6                 # (= the Jurkat passes_quality_threshold column; the yeast candidates + their ipTM >= 0.5)
+  pdockq2_min: 0.23
+  iptm_min: 0.5                  # annotated dimers (PDB / UniProt state 2): ipTM >= 0.5 only
+
+complex_portal:
+  ing_id: cpx_name               # cpx_name: CPX_<n>_<name> (yeast layout) | cpx: the Complex Portal id (Jurkat layout)
+  min_copies: 1.0
+  nucleotide_mass_da: 330.0      # kept RNA nucleotides (structure hook, yeast)
+  require_orientable_tm: true    # membrane complexes must orient (structure hook; no hook = accepted, decided later)
+  structure:                     # B2: >= 3 chains -> PDB by the yeast rule; two-protein 1:1 complexes -> AFDB if it passes
+    source: rcsb                 # rcsb (yeast frozen RCSB cache) | sifts_index (SIFTS + local assembly1 + wwPDB resolu.idx)
+    builder: null                # structure hook deciding membrane orientability (yeast: yeast_structures)
+    candidates: 40
+    min_coverage: 0.8
+    min_residue_coverage: 0.6
+    max_residues: 60000
+    residue_prefilter: sifts     # entries whose SIFTS-mapped residues give < min_residue_coverage are not checked (the top 4
+                                 # by resolution were often fragment crystal structures, e.g. VCP N-domain): inputs.sifts
+    verify_top: 4
+
+homo_oligomers:
+  state_source: uniprot_oligomer_n    # evidence for the state (cell data availability): pdb_consensus (SIFTS + local
+                                      # assembly1 chain counts, Jurkat) | uniprot_oligomer_n (audit + UniProt + RCSB, yeast)
+  min_free_copies: 20
+  max_frac_in_assemblies: 0.5
+  min_oligomers: 1.0
+  builder: null
+  pdb_consensus: {min_chain_coverage: 0.5, max_entries: 8, min_chain_residues: 30, min_support_frac: 0.5,
+                  large_state: 4, large_state_min_support: 2}
+  share: {source: secms_midpoint, k_by_state: [[3, 2], [5, 3], [null, 4]], default: 0.5, value: null, apex_ratio: [0.4, 2.5],
+          apex_check_min_k: 4, apex_check_min_frac: 0.2, apex_k: 2, apex_check_side: below}
+  af_share: {source: secms_midpoint, k: 2, default: 0.3, value: null}
+
+heterodimers:
+  evidence: {sec_r_min: 0.6, string_min: 700, string_id: {column: STRING, prefix: ""}}
+  min_pool: 20
+  min_copies: 1.0
+  native_histone_pairs: ["H2A+H2B", "H3+H4", "H2A.Z+H2B", "CenH3+H4"]
+  paralog_filter: {needs_evidence: true, k3: 0.30}
+  bound_fraction_by_evidence: {complex_portal_or_intact: 1.0, other: 0.5}
+  builder: null

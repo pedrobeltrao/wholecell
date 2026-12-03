@@ -1,0 +1,4 @@
+# unified_v1: subunits of a capped machine that keep their free pool (a second, documented home outside the machine).
+gene	reason
+SEC13	COPII outer coat (SEC13-SEC31) and GATOR2; most SEC13 is not in pores
+SEH1L	GATOR2 (mTORC1 regulation); pool outside pores

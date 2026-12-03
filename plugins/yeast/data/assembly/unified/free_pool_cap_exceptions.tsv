@@ -1,0 +1,7 @@
+# unified_v1: subunits of a capped machine that keep their free pool (a second, documented home outside the machine).
+gene	reason
+SEC13	COPII outer coat (Sec13-Sec31) and SEA complex; most Sec13 is not in pores
+SEH1	SEA complex (SEACAT, TORC1 regulation); pool outside pores
+DYN2	dynein light chain LC8: dynein, Nup82 complex and many other complexes
+MLP1	nuclear basket / nuclear periphery filaments, not stoichiometric pore subunits
+MLP2	nuclear basket / nuclear periphery filaments, not stoichiometric pore subunits
