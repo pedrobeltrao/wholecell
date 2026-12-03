@@ -1,0 +1,160 @@
+"""Unified structure builder tests (preset unified_v1; seconds, synthetic models, no AFDB / PDB inputs).
+
+    PYTHONHASHSEED=0 python tests/test_library_unified.py        (or pytest tests/test_library_unified.py)
+
+  test_features_parse        SIGNAL / TRANSIT / PROPEP with and without trailing qualifiers; uncertain ends skipped
+  test_disorder_rule         rolling rule: short low-confidence loops stay core, long segments are disordered, TM forced core
+  test_monomer_core_blobs    signal peptide removed before anything else; > 50 disordered residues -> core + one blob of
+                             1.5 x the segment volume; adaptive tree; explicit + coarse = mature length
+  test_monomer_full          <= 50 disordered residues -> the whole mature model explicit
+  test_membrane_monomer      a single-pass TM monomer: helix on z, cytoplasmic side +z from TOPO_DOM, soluble block out
+                             of the slab; frame_R maps the model's TM residues onto the entry
+  test_tm_cleaved            a TRANSMEM segment inside a cleaved GPI propeptide is dropped (soluble entry)
+  test_packed_roundtrip      PackedLib write / load_packed / pack trees layout
+  test_hook_and_mode         core_structures assembly hook registered; library.mode unified dispatches
+"""
+import os
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from wholecell.library import unified as U  # noqa: E402
+
+
+def _pdb(xyz_nm, plddt, seq):
+    three = {v: k for k, v in U.THREE.items() if k != "MSE"}
+    lines = []
+    for i, ((x, y, z), b, a) in enumerate(zip(np.asarray(xyz_nm) * 10.0, plddt, seq), 1):
+        lines.append(f"ATOM  {i:5d}  CA  {three[a]} A{i:4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00{b:6.2f}           C")
+    return "\n".join(lines) + "\nEND\n"
+
+
+def _ball(n, r, seed):
+    rng = np.random.default_rng(seed)
+    p = rng.normal(size=(n, 3)); p /= np.linalg.norm(p, axis=1, keepdims=True)
+    return p * r * rng.uniform(0, 1, (n, 1)) ** (1 / 3)
+
+
+def _chain_walk(start, n, seed, step=0.38):
+    rng = np.random.default_rng(seed)
+    d = rng.normal(size=(n, 3)); d /= np.linalg.norm(d, axis=1, keepdims=True)
+    return start + np.cumsum(d * step, axis=0)
+
+
+def test_features_parse():
+    assert U.parse_cleaved("SIGNAL 1..18", "", "PROPEP 19..24; /id=\"x\"") == [("SIGNAL", 1, 18), ("PROPEP", 19, 24)]
+    assert U.parse_cleaved("SIGNAL ?..20; /evidence=\"x\"") == []
+    assert U.parse_cleaved("", "TRANSIT 1..32; /note=\"Mitochondrion\"") == [("TRANSIT", 1, 32)]
+    assert U.parse_ranges("TRANSMEM 10..30; /note=\"Helical\"; TRANSMEM 40..60", "TRANSMEM") == [(10, 30, "Helical"), (40, 60, "")]
+
+
+def test_disorder_rule():
+    p = np.r_[np.full(40, 90.0), np.full(5, 20.0), np.full(40, 90.0), np.full(60, 25.0)]
+    m = U.disorder_mask(p)
+    assert not m[:85].any(), "a 5-residue low-confidence loop stays in the core"
+    assert m[90:].all() and m.sum() >= 55
+    tm = np.zeros(len(p), bool); tm[100:120] = True
+    m2 = U.disorder_mask(p, force_core=tm)
+    assert not m2[100:120].any()
+    assert U.disorder_mask(np.full(30, 20.0)).all()
+
+
+def _monomer(n_sig=20, n_core=80, n_dis=70, seed=0, tm=None, topo=None, propep=None):
+    core = _ball(n_sig + n_core, 1.6, seed)
+    dis = _chain_walk(core[-1], n_dis, seed + 1)
+    xyz = np.r_[core, dis]
+    pl = np.r_[np.full(n_sig + n_core, 92.0), np.full(n_dis, 25.0)]
+    seq = ("MKL" * 200)[:len(xyz)]
+    cl = f"SIGNAL 1..{n_sig}" if n_sig else ""
+    f = dict(length=len(xyz), seq=seq, cleaved=U.parse_cleaved(cl, "", propep or ""), tm=tm or [], topo=topo or [], barrel=False)
+    return _pdb(xyz, pl, seq), f
+
+
+def test_monomer_core_blobs():
+    txt, f = _monomer()
+    e, info = U.build_monomer("PTEST1", txt, "m.pdb", f)
+    m, a = e["meta"], e["arrays"]
+    assert m["cls"] == "core_blobs" and m["n_cut"] == 20 and m["cut"] == "SIGNAL:1-20"
+    assert m["n_explicit"] + m["n_coarse"] == 150 and m["n_blobs"] == 1
+    assert a["resnum"].min() == 21, "the signal peptide is removed"
+    n = int(a["blob_n"][0])
+    want = U.rad(1.5 * n * 0.110 * 1.21)
+    assert abs(float(a["blob_r"][0]) - want) < 1e-4
+    assert len(a["st_r"]) == m["n_core_spheres"] + 1
+    assert m["tree_per"] in (30, 15, 8, 5)
+
+
+def test_monomer_full():
+    txt, f = _monomer(n_dis=30)
+    e, _ = U.build_monomer("PTEST2", txt, "m.pdb", f)
+    assert e["meta"]["cls"] == "full" and e["meta"]["n_explicit"] == 110 and e["meta"]["n_blobs"] == 0
+
+
+def test_membrane_monomer():
+    # N-terminal cytoplasmic ball (1-60), TM helix 61-81 along an arbitrary axis, lumenal ball (82-160)
+    ax = np.array([0.3, 0.8, 0.5]); ax /= np.linalg.norm(ax)
+    helix = np.array([ax * 0.15 * i for i in range(21)])
+    cyt = _ball(60, 1.5, 3) + helix[0] - ax * 2.0
+    lum = _ball(79, 1.6, 4) + helix[-1] + ax * 2.2
+    xyz = np.r_[cyt, helix, lum]
+    seq = ("ALV" * 100)[:len(xyz)]
+    f = dict(length=len(xyz), seq=seq, cleaved=[], tm=[(61, 81, "Helical")],
+             topo=[(1, 60, "Cytoplasmic"), (82, 160, "Lumenal")], barrel=False)
+    e, info = U.build_monomer("PTEST3", _pdb(xyz, np.full(len(xyz), 90.0), seq), "m.pdb", f)
+    a, m = e["arrays"], e["meta"]
+    assert m["membrane"] == "TM"
+    rn, z = a["resnum"], a["beads"][:, 2]
+    assert z[rn <= 60].mean() > 2.0 and z[rn >= 82].mean() < -2.0
+    tmm = (rn >= 61) & (rn <= 81)
+    assert abs(z[tmm].mean()) < 0.5
+    assert (np.abs(z[~tmm]) >= 2.3 - 1e-6).all(), "soluble blocks of a 1-pass protein are out of the slab"
+    x = xyz[60:81] @ a["frame_R"].T.astype(float) + a["frame_t"].astype(float)
+    assert np.abs(x - a["beads"][tmm]).max() < 1e-3
+
+
+def test_tm_cleaved():
+    txt, f = _monomer(n_sig=20, n_core=100, n_dis=0, propep="PROPEP 100..120")
+    f["tm"] = [(98, 118, "Helical")]
+    e, _ = U.build_monomer("PTEST4", txt, "m.pdb", f)
+    assert e["meta"]["membrane"] == "" and e["meta"]["n_cut"] == 41
+
+
+def test_packed_roundtrip():
+    lib = U.PackedLib()
+    for i, kw in enumerate([dict(), dict(n_dis=30)]):
+        txt, f = _monomer(seed=i, **kw)
+        e, _ = U.build_monomer(f"P{i}", txt, "m.pdb", f)
+        lib.add(e)
+    with tempfile.TemporaryDirectory() as d:
+        lib.write(os.path.join(d, "lib"))
+        lib.write_pack_trees(d)
+        ids, get = U.load_packed(os.path.join(d, "lib"))
+        assert ids == ["P0", "P1"]
+        for i in ids:
+            for k in U.ARRAY_KEYS:
+                assert np.array_equal(get(i)[k], lib.E[i]["arrays"][k]), (i, k)
+        z = np.load(os.path.join(d, "pack_trees_adaptive.npz"))
+        assert list(z["ids"]) == ids and z["off"][-1] == len(z["R"])
+        U.materialise(os.path.join(d, "lib"), os.path.join(d, "npz"), ids=["P1"])
+        assert os.listdir(os.path.join(d, "npz")) == ["P1.npz"]
+
+
+def test_hook_and_mode():
+    from wholecell import registry
+    from wholecell.library import hook  # noqa: F401
+    assert "core_structures" in registry.names("assembly_hook")
+    from wholecell.library import stage
+    try:
+        stage.run({"library": {"mode": "nope"}}, "/nonexistent")
+    except ValueError as e:
+        assert "'unified'" in str(e)
+
+
+if __name__ == "__main__":
+    for k, v in list(globals().items()):
+        if k.startswith("test_") and callable(v):
+            v()
+            print("ok", k)

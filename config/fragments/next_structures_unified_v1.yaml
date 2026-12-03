@@ -1,0 +1,53 @@
+# Next build (Jurkat v11 / yeast v10), plan part B: structure library preset unified_v1 (PLANNING_NOTES 2026-12-02 PLAN
+# revision B, 2026-12-03 DECISIONS). Config FRAGMENT, not used by the v10 / v9 configs (they keep library.mode build).
+#   wholecell.config.load(<cell>, overrides=yaml.safe_load(open("config/fragments/next_structures_unified_v1.yaml"))[<cell>])
+# Code: wholecell/library/unified.py (builder), unified_stage.py (library.mode unified), hook.py (assembly_hook
+# core_structures), interface_check.py (AF vs PDB interfaces). Tests: tests/test_library_unified.py.
+# The species table is the assembly stage's contract (unified_stage.py docstring): ing_id, kind, genes, accs, stoich,
+# struct_src = afdb_monomer:<acc> | afdb_complex:<modelEntityId> | pdb:<id>[/<assembly>] | curated:<id>, chain_map (pdb).
+jurkat:
+  frozen_inputs:
+    nx_afdb_human_tar: {path: "{data_root}/data/inputs_cache/afdb_v6/UP000005640_9606_HUMAN_v6.tar", md5: 5bc6bf3812832ceb6fe8f7c9d64fd6be,
+                        why: "AlphaFold DB v6 human proteome (re-downloaded 2026-12-02; the shared path is gone)", kind: structures,
+                        licence: "AlphaFold DB CC BY 4.0"}
+    nx_afdb_human_tar_index: {path: "{data_root}/data/derived/afdb_human_tar_index.json", md5: dd08f3c8aed436b0ca593a368b9f3b7f,
+                              why: "accession -> (offset, size) of the F1 model (same tar md5)"}
+    nx_uniprot_human_features: {path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_human_features_v2.tsv.gz",
+                                md5: fa4ef9dfbed6803721ae298532aa5a5d, version: "UniProt 2026_04 (REST stream proteome:UP000005640, 2026-12-03)",
+                                why: "signal / transit / propeptides, TRANSMEM, TOPO_DOM, INTRAMEM, subcellular location, sequence", kind: annotation}
+  library:
+    mode: unified
+    unified:
+      preset: unified_v1
+      species: "{build}/inventory/library_species_unified.tsv"
+      afdb_tar: nx_afdb_human_tar
+      afdb_tar_index: nx_afdb_human_tar_index
+      features: nx_uniprot_human_features
+      afdb_complex_dirs: [lib_afdb_complex_models]
+      pdb_dir: lib_pdb_assemblies
+      sifts: inv_sifts
+      nproc: 16
+yeast:
+  frozen_inputs:
+    nx_afdb_yeast_tar: {path: "{data_root}/data/inputs_cache/afdb_v6/UP000002311_559292_YEAST_v6.tar", md5: ce6128f5839d98b3a98bf1e7e0a00dab,
+                        why: "AlphaFold DB v6 yeast proteome (copy of {yeast_root}/inputs, 2026-12-03)", kind: structures,
+                        licence: "AlphaFold DB CC BY 4.0"}
+    nx_afdb_yeast_tar_index: {path: "{data_root}/data/inputs_cache/afdb_v6/afdb_yeast_v6_tar_index.json", md5: 039fbeab82f35b6d3be2a8ac20287c11,
+                              why: "accession -> (offset, size) of the F1 model"}
+    nx_uniprot_yeast_features: {path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_yeast_features_v2.tsv.gz",
+                                md5: ad16761e6f2a6334a5e7eb8953871b09, version: "UniProt 2026_04 (REST stream proteome:UP000002311, 2026-12-03)",
+                                why: "signal / transit / propeptides, TRANSMEM, TOPO_DOM, INTRAMEM, subcellular location, sequence", kind: annotation}
+    nx_yeast_afdb_dimers: {path: "{yeast_root}/inputs/afdb_yeast_dimers", md5: cefad99191782b42366f08065e1d4b47,
+                           why: "AFDB yeast homo/heterodimer models (homodimers/, heterodimers/)", kind: structures}
+  library:
+    mode: unified
+    unified:
+      preset: unified_v1
+      species: "{build}/inventory/library_species_unified.tsv"
+      afdb_tar: nx_afdb_yeast_tar
+      afdb_tar_index: nx_afdb_yeast_tar_index
+      features: nx_uniprot_yeast_features
+      afdb_complex_dirs: ["{yeast_root}/inputs/afdb_yeast_dimers/homodimers", "{yeast_root}/inputs/afdb_yeast_dimers/heterodimers"]
+      pdb_dir: yeast_pdb_cache
+      sifts: "{data_root}/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz"
+      nproc: 16
