@@ -1095,6 +1095,7 @@ def _pack_tile(ti):
         if sel.any():
             from .squeeze import squeeze_tile
             before = int(placed.sum()); t_sq = time.time()
+            pre = (types, pos, quat, placed)                 # squeeze_tile works on copies: the pre-squeeze state stays valid
             types, pos, quat, placed = squeeze_tile(_S["seed_rng"]("pack.thinning.squeeze" if pilot else "pack.squeeze", int(ti)),
                                                     lo, TILE, HALO, cell,
                                                     _S["so"], _S["STC"], _S["STR"], _S["BR"], reg.regmask(), jl, jr, jn, placed,
@@ -1103,8 +1104,19 @@ def _pack_tile(ti):
                                                     float(sw.squeeze["insert_frac"]), EXC, _S["EXC_TYPE"], args=kargs,
                                                     band=_S["band"], grid_nm=float(sw.squeeze.get("grid_nm", 0.0)),
                                                     max_s=float(sw.squeeze.get("max_s", 0.0)))
+            guard = sw.squeeze.get("guard", "none")
+            gtxt = ""
+            if guard != "none":                              # pack.squeeze.guard: placed mass must not decrease
+                from .algorithms import squeeze_guard
+                after = int(placed.sum())
+                ok, mb, ma = squeeze_guard(guard, jl, jr, pre[3], placed, _S["mass"], sel)
+                if not ok:
+                    types, pos, quat, placed = pre
+                need_ = float((jn * _S["mass"][jl]).sum()) or 1.0
+                gtxt = (f"; guard {guard}: copies {before} -> {after}, mass {mb / 1e6:.1f} -> {ma / 1e6:.1f} MDa "
+                        f"({100 * mb / need_:.2f}% -> {100 * ma / need_:.2f}%), {'kept' if ok else 'reverted'}")
             n_new += int(placed.sum()) - before
-            print(f"squeeze tile {ti}: {int(sel.sum())} jobs, +{int(placed.sum()) - before} copies, {time.time() - t_sq:.0f}s", flush=True)
+            print(f"squeeze tile {ti}: {int(sel.sum())} jobs, +{int(placed.sum()) - before} copies, {time.time() - t_sq:.0f}s{gtxt}", flush=True)
     if not reg.identity:                                 # tile files hold config region ids
         jr = reg.c_of[jr]
     if last:

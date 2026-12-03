@@ -54,8 +54,14 @@ DEFAULTS = {
     #      movable + largest radius). skip_tile_fill: no squeeze in a tile whose jobs are placed >= this fraction by
     #      mass (all regions). max_s: wall-time cap (s) of the squeeze of one tile, checked every 12 relaxation steps
     #      and between rounds (the configuration reached is still accepted exactly; results then depend on CPU speed).
+    #   guard (2026-12-03): none | mass | mass_region. The squeeze keeps a round when it raises the copy count, which can
+    #      lower the placed MASS (yeast nucleolus tile 215: 82.4% -> 78.8%, large pre-ribosomes evicted for small
+    #      proteins). mass: the squeeze result of a tile is kept only if the tile's placed mass (all its jobs) did not
+    #      decrease, otherwise the whole tile returns to its pre-squeeze state (exact: a state that passed RSA).
+    #      mass_region: the same, but every squeezed region of the tile must keep its placed mass (a per-region revert
+    #      is not exact: regions without a membrane between them, nucleolus / nucleoplasm, can overlap when states mix).
     "squeeze": {"scope": "none", "threshold": 0.97, "rounds": 4, "iterations": 60, "insert_frac": 0.15,
-                "grid_nm": 0.0, "skip_tile_fill": 0.0, "max_s": 0.0},
+                "grid_nm": 0.0, "skip_tile_fill": 0.0, "max_s": 0.0, "guard": "none"},
     # P7 type-specific exclusion zones (origin: yeast wc3d.exclusion_zones / pack3d._in_exc). None in v7.
     #   list of {name, libs: [packed library ids], lib_prefixes: [...], around: {libs: [...], lib_prefixes: [...]},
     #   r_nm}: copies of the matching packed species (volume and shell jobs) may not have their centre within r_nm of
@@ -159,12 +165,16 @@ B1_BENCHMARK = {
 # false), split over tiles by a multinomial proportional to the tile measure (the v10 multinomial and the yeast
 # legacy_x5 methods are this same split; the cell keeps its request method key, which only decides where the
 # per-region totals come from). Cell keys (regions, halo, tiling selection, thin lumens, exclusion zones) stay cell config.
+# Final pack-time setting (DECISION Pedro 2026-12-03, pack_tests/tuning variant fine_cap + mass guard): squeeze
+# relaxation on a 3 nm grid (relax_fine, exact), no squeeze in a tile already placed >= 98% by mass, 600 s cap per tile,
+# squeeze result kept only if the tile's placed mass does not decrease (pack_tests/final_preset).
 UNIFIED_V1 = {
     "max_tries": 200, "give_up": 25, "thin_try_f": 10.0, "thin_giveup_f": 16.0, "budgets": {"per_region": None},
     "rounds": {"n": 6, "split": "equal_volume", "alternate": True},
     "thinning": dict(_TH_OFF, enabled=False),
     "shell_cap": {"enabled": False},
-    "squeeze": {"scope": "underfilled", "threshold": 0.97, "rounds": 4, "iterations": 60, "insert_frac": 0.15},
+    "squeeze": {"scope": "underfilled", "threshold": 0.97, "rounds": 4, "iterations": 60, "insert_frac": 0.15,
+                "grid_nm": 3.0, "skip_tile_fill": 0.98, "max_s": 600.0, "guard": "mass"},
     "shapes": {"source": "library"},
     "tile_nm": 500.0,
     "requests": {"round_species": False},
@@ -230,6 +240,7 @@ def effective(pc: dict, preset=None) -> dict:
 SPLITS = ("equal_volume",)
 SCOPES = ("none", "underfilled", "all")
 SHAPES = ("library", "pack_shapes")
+GUARDS = ("none", "mass", "mass_region")
 
 
 class Switches:
@@ -355,6 +366,11 @@ def load(pc: dict, region_names=None) -> Switches:
         if not isinstance(sq[k], (int, float)) or isinstance(sq[k], bool) or float(sq[k]) < 0:
             _err(f"squeeze.{k}", f"expected a number >= 0 (0 = off), got {sq[k]!r}")
         sq[k] = float(sq[k])
+    if sq["guard"] in (None, False):
+        sq["guard"] = "none"
+    if sq["guard"] not in GUARDS:
+        near = difflib.get_close_matches(str(sq["guard"]), GUARDS, n=1)
+        _err("squeeze.guard", f"'{sq['guard']}' not one of {list(GUARDS)}" + (f"; did you mean '{near[0]}'?" if near else ""))
     if sq["skip_tile_fill"] > 1.0:
         _err("squeeze.skip_tile_fill", f"expected a fraction in [0, 1], got {sq['skip_tile_fill']!r}")
     pr = out["budgets"]["per_region"] or {}
