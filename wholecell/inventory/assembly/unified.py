@@ -523,23 +523,26 @@ def best_assembly(st, sub, acc_of, so, log, prefer=None, diag=None, all_passing=
             continue
         cov = _lsum(mass[g] * sub[g] for g in sub if acc_of[g] in inf["uniprot"]) / tot
         if cov >= so["min_coverage"]:
-            scored.append((inf["res"] if inf["res"] is not None else 99.0, e))
+            scored.append((inf["res"] if inf["res"] is not None else 99.0, e, cov))
     n_mass = len(scored)
     if so.get("residue_prefilter") == "sifts":
         # SIFTS estimate of the residue coverage (same formula as _coverage); entries SIFTS does not map are kept
         sp = sifts_spans(st)
         keep = []
         cov_only = so.get("residue_coverage_over", "all") == "covered"
-        for res, e in scored:
+        for res, e, mc in scored:
             if e.lower() not in st._spans_pdb:
-                keep.append((res, e)); continue
+                keep.append((res, e, mc)); continue
             gg = [g for g in sub if acc_of[g] in info[e]["uniprot"]] if cov_only else list(sub)
             tot_m = _lsum(mass[g] for g in gg) or 1.0
             est = _lsum(mass[g] * min(1.0, sp.get((e.lower(), acc_of[g]), 0.0) / (mass[g] / 110.0)) for g in gg) / tot_m
             if est >= so["min_residue_coverage"]:
-                keep.append((res, e))
+                keep.append((res, e, mc))
         scored = keep
-    order = sorted(scored)[:int(so["verify_top"])]
+    if so.get("rank", "resolution") == "coverage_then_resolution":   # most complete entry first, resolution breaks ties
+        order = [(r_, e) for r_, e, mc in sorted(scored, key=lambda x: (-round(x[2], 2), x[0], x[1]))][:int(so["verify_top"])]
+    else:
+        order = [(r_, e) for r_, e, mc in sorted(scored)][:int(so["verify_top"])]
     if prefer:
         order = [(None, prefer)] + [x for x in order if x[1] != prefer]
     if diag is not None:

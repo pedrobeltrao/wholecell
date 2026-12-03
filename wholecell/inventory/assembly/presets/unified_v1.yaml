@@ -52,6 +52,7 @@ complex_portal:
     max_residues: 60000
     residue_prefilter: sifts     # entries whose SIFTS-mapped residues give < min_residue_coverage are not checked (the top 4
                                  # by resolution were often fragment crystal structures, e.g. VCP N-domain): inputs.sifts
+    rank: coverage_then_resolution   # Pedro 2026-12-03: best entry = most mass covered, resolution as the tie-break
     verify_top: 4
 
 homo_oligomers:

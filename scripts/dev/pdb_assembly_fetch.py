@@ -73,10 +73,12 @@ def main(cell, out):
             inf = info.get(e)
             if not inf or sum(mass[g] * s for g, s in sub.items() if g2a[g] in inf["uniprot"]) / tot < so["min_coverage"]:
                 continue
-            est = sum(mass[g] * min(1.0, spans.get((e, g2a[g]), 0.0) / (mass[g] / 110.0)) for g in sub) / tm
+            gg = [g for g in sub if g2a[g] in inf["uniprot"]]          # residue coverage of the covered subunits
+            est = sum(mass[g] * min(1.0, spans.get((e, g2a[g]), 0.0) / (mass[g] / 110.0)) for g in gg) / (sum(mass[g] for g in gg) or 1)
             if est >= so["min_residue_coverage"]:
-                scored.append((inf["res"] if inf["res"] is not None else 99.0, e))
-        need |= {e for _, e in sorted(scored)[:int(so["verify_top"]) + 2]}
+                mc = sum(mass[g] * s for g, s in sub.items() if g2a[g] in inf["uniprot"]) / tot
+                scored.append((-round(mc, 2), inf["res"] if inf["res"] is not None else 99.0, e))
+        need |= {e for _, _, e in sorted(scored)[:int(so["verify_top"]) + 2]}
     have = set(R.files)
     todo = sorted(need - have)
     print(f"{len(need)} entries to check, {len(todo)} to fetch", flush=True)
