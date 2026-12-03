@@ -350,6 +350,12 @@ def test_squeeze():
                     np.zeros((0, 3)), np.zeros(0), cs, cs * 14, np.zeros(0, np.int64), np.zeros(0))
     assert keep.all(), f"{(~keep).sum()} squeezed molecules overlap or leave their region"
     print(f"  squeeze: RSA placed {placed.sum()}, after squeeze {pl2.sum()} of {jn.sum()}")
+    # pack.squeeze.grid_nm (relax_fine) and max_s (chunked relaxation): the same squeeze result as relax / one call
+    t3, p3_, q3, pl3 = S.squeeze_tile(np.random.default_rng(5), T["lo"], T["size"], 40.0, cell, T["so"], T["STC"], T["STR"],
+                                      T["BR"], reg.regmask(), jl, jr, jn, placed, types, pos, quat, vox_off, T["VOXP"], T["vox"],
+                                      np.zeros((0, 3)), np.zeros(0), np.ones(2, bool), 2, 30, 0.15, grid_nm=2.0, max_s=1e6)
+    assert np.array_equal(pl3, pl2) and np.array_equal(t3, t2) and np.allclose(p3_, p2, atol=1e-4)
+    print(f"  squeeze grid_nm 2 + max_s: {pl3.sum()} copies (same as relax)")
 
 
 if __name__ == "__main__":

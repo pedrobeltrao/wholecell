@@ -1087,17 +1087,24 @@ def _pack_tile(ti):
     if last and (not pilot or sw.thinning["pilot_squeeze"]) and sw.squeeze["scope"] != "none" and len(jl) and not overflow:
         from .algorithms import squeeze_jobs
         sel = squeeze_jobs(sw.squeeze["scope"], float(sw.squeeze["threshold"]), jl, jr, jn, placed, _S["mass"], reg.pack_class == 2)
+        stf = float(sw.squeeze.get("skip_tile_fill", 0.0))
+        if stf > 0 and sel.any():                        # pack.squeeze.skip_tile_fill: tile already filled by mass
+            m_ = _S["mass"][jl]; need_ = float((jn * m_).sum())
+            if need_ > 0 and float((placed * m_).sum()) / need_ >= stf:
+                sel[:] = False
         if sel.any():
             from .squeeze import squeeze_tile
-            before = int(placed.sum())
+            before = int(placed.sum()); t_sq = time.time()
             types, pos, quat, placed = squeeze_tile(_S["seed_rng"]("pack.thinning.squeeze" if pilot else "pack.squeeze", int(ti)),
                                                     lo, TILE, HALO, cell,
                                                     _S["so"], _S["STC"], _S["STR"], _S["BR"], reg.regmask(), jl, jr, jn, placed,
                                                     types, pos, quat, np.array(vox_off, np.int64), VOXP, VOX, OCx, ORx, sel,
                                                     int(sw.squeeze["rounds"]), int(sw.squeeze["iterations"]),
                                                     float(sw.squeeze["insert_frac"]), EXC, _S["EXC_TYPE"], args=kargs,
-                                                    band=_S["band"])
+                                                    band=_S["band"], grid_nm=float(sw.squeeze.get("grid_nm", 0.0)),
+                                                    max_s=float(sw.squeeze.get("max_s", 0.0)))
             n_new += int(placed.sum()) - before
+            print(f"squeeze tile {ti}: {int(sel.sum())} jobs, +{int(placed.sum()) - before} copies, {time.time() - t_sq:.0f}s", flush=True)
     if not reg.identity:                                 # tile files hold config region ids
         jr = reg.c_of[jr]
     if last:

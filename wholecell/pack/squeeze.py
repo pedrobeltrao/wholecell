@@ -213,6 +213,125 @@ def relax(lo, size, halo, G, pores, pidx, PT, PQ, PC, st_off, STC, STR, regmask,
     return total
 
 
+# pack.squeeze.grid_nm (2026-12-03 pack-time tuning): relax with a fine neighbour grid. relax uses cells of (largest
+# movable radius + largest radius) and the 27 cells around a sphere: with the unified adaptive trees (typical sphere
+# ~1.5 nm, largest ~4 nm) that tests ~4x more pairs than needed; relax_fine scans only the cells within reach.
+@nb.njit(cache=True, fastmath=True)
+def relax_fine(lo, size, halo, G, pores, pidx, PT, PQ, PC, st_off, STC, STR, regmask,
+               typ, pos, quat, reg, movable, OC, OR, n_iter, h_cell, step_max, rot_max, wall_every):
+    """relax with a fine neighbour grid (pack.squeeze.grid_nm = h_cell): cells of h_cell nm, each movable sphere of
+    radius r scans the cells within r + (largest radius) of it. Same contacts as relax (exact search), far fewer pair
+    tests when the largest radius is much larger than the typical one; force sums in another order."""
+    n = typ.shape[0]
+    nsm = 0; nsf = 0
+    for i in range(n):
+        k = st_off[typ[i] + 1] - st_off[typ[i]]
+        if movable[i]:
+            nsm += k
+        else:
+            nsf += k
+    NS = nsm + nsf + OR.shape[0]
+    P = np.empty((NS, 3)); R = np.empty(NS); own = np.empty(NS, np.int64)
+    s0 = np.empty(n, np.int64); s1 = np.empty(n, np.int64)
+    s = 0
+    for pas in range(2):
+        for i in range(n):
+            if (pas == 0) != movable[i]:
+                continue
+            a0 = st_off[typ[i]]; a1 = st_off[typ[i] + 1]
+            s0[i] = s; s1[i] = s + a1 - a0
+            for k in range(a1 - a0):
+                R[s + k] = STR[a0 + k]; own[s + k] = i
+            s += a1 - a0
+    for k in range(OR.shape[0]):
+        P[s + k, 0] = OC[k, 0]; P[s + k, 1] = OC[k, 1]; P[s + k, 2] = OC[k, 2]; R[s + k] = OR[k]; own[s + k] = -1
+    M = np.empty((3, 3)); qq = np.empty(4)
+    for i in range(n):
+        _place(i, typ, pos, quat, st_off, STC, s0, s1, P, M, qq)
+    rm = 0.0; ra = 0.0
+    for k in range(NS):
+        ra = max(ra, R[k])
+        if k < nsm:
+            rm = max(rm, R[k])
+    h = h_cell
+    glo = lo - halo
+    dims = np.empty(3, np.int64)
+    for a in range(3):
+        dims[a] = int(np.ceil((size + 2 * halo) / h)) + 1
+    F = np.zeros((n, 3)); T = np.zeros((n, 3)); I = np.ones(n)
+    for i in range(n):
+        if movable[i]:
+            acc = 1.0
+            for k in range(s0[i], s1[i]):
+                acc += (P[k, 0] - pos[i, 0]) ** 2 + (P[k, 1] - pos[i, 1]) ** 2 + (P[k, 2] - pos[i, 2]) ** 2
+            I[i] = acc / max(s1[i] - s0[i], 1)
+    out = np.zeros(c3.NMEM_MAX); g = np.zeros(3)
+    near_mem = np.zeros(n, np.bool_)
+    total = 0.0
+    for it in range(n_iter):
+        if it % wall_every == 0:          # wall forces only for molecules whose bounding sphere may reach a membrane
+            for i in range(n):
+                if movable[i]:
+                    c3.mem_sdfs(pos[i, 0], pos[i, 1], pos[i, 2], G, pores, pidx, PT, PQ, PC, out)
+                    br = 0.0
+                    for k in range(s0[i], s1[i]):
+                        br = max(br, np.sqrt((P[k, 0] - pos[i, 0]) ** 2 + (P[k, 1] - pos[i, 1]) ** 2 + (P[k, 2] - pos[i, 2]) ** 2) + R[k])
+                    near_mem[i] = c3.min_mem_dist_g(out, -1, G) < br + c3.half(G) + 2.0
+        head, nxt = _grid(glo, dims, h, P, R)
+        F[:, :] = 0.0; T[:, :] = 0.0; total = 0.0
+        for i in range(n):
+            if not movable[i]:
+                continue
+            for sp in range(s0[i], s1[i]):
+                x, y, z, r = P[sp, 0], P[sp, 1], P[sp, 2], R[sp]
+                rs = r + ra
+                i0 = max(int(np.floor((x - rs - glo[0]) / h)), 0); i1 = min(int(np.floor((x + rs - glo[0]) / h)), dims[0] - 1)
+                j0 = max(int(np.floor((y - rs - glo[1]) / h)), 0); j1 = min(int(np.floor((y + rs - glo[1]) / h)), dims[1] - 1)
+                k0 = max(int(np.floor((z - rs - glo[2]) / h)), 0); k1 = min(int(np.floor((z + rs - glo[2]) / h)), dims[2] - 1)
+                for di in range(i0, i1 + 1):
+                    for dj in range(j0, j1 + 1):
+                        for dk in range(k0, k1 + 1):
+                            e = head[(di * dims[1] + dj) * dims[2] + dk]
+                            while e >= 0:
+                                if own[e] != i:
+                                    dx = x - P[e, 0]; dy = y - P[e, 1]; dz = z - P[e, 2]
+                                    d2 = dx * dx + dy * dy + dz * dz; rr = r + R[e]
+                                    if d2 < rr * rr:
+                                        d = np.sqrt(d2) + 1e-9; ov = rr - d
+                                        w = 0.5 if (own[e] >= 0 and movable[own[e]]) else 1.0
+                                        fx = w * ov * dx / d; fy = w * ov * dy / d; fz = w * ov * dz / d
+                                        F[i, 0] += fx; F[i, 1] += fy; F[i, 2] += fz
+                                        rx = x - pos[i, 0]; ry = y - pos[i, 1]; rz = z - pos[i, 2]
+                                        T[i, 0] += ry * fz - rz * fy; T[i, 1] += rz * fx - rx * fz; T[i, 2] += rx * fy - ry * fx
+                                        total += ov
+                                e = nxt[e]
+                if it % wall_every == 0 and near_mem[i]:
+                    v = _wall(x, y, z, r, regmask[reg[i]], G, pores, pidx, PT, PQ, PC, out, g)
+                    if v > 0:
+                        F[i, 0] += g[0]; F[i, 1] += g[1]; F[i, 2] += g[2]; total += v
+        if total < 1e-3 * max(nsm, 1):
+            break
+        for i in range(n):
+            if not movable[i]:
+                continue
+            fn = np.sqrt(F[i, 0] ** 2 + F[i, 1] ** 2 + F[i, 2] ** 2)
+            sc = 1.0 / max(1.0, s1[i] - s0[i]) ** 0.5
+            stp = min(step_max, fn * sc) / (fn + 1e-12)
+            for a in range(3):
+                pos[i, a] += F[i, a] * stp
+                pos[i, a] = min(max(pos[i, a], lo[a] + 1e-3), lo[a] + size - 1e-3)
+            tn = np.sqrt(T[i, 0] ** 2 + T[i, 1] ** 2 + T[i, 2] ** 2)
+            ang = min(rot_max, 0.5 * tn / (I[i] * max(1.0, s1[i] - s0[i])))
+            if tn > 1e-9:
+                for t in range(4):
+                    qq[t] = quat[i, t]
+                _rotq(qq, T[i, 0] / tn * ang, T[i, 1] / tn * ang, T[i, 2] / tn * ang)
+                for t in range(4):
+                    quat[i, t] = qq[t]
+            _place(i, typ, pos, quat, st_off, STC, s0, s1, P, M, qq)
+    return total
+
+
 # origin: yeast squeeze.py:relax.place_spheres @ e3b7448 (closure made a function: explicit arguments)
 @nb.njit(cache=True, fastmath=True)
 def _place(i, typ, pos, quat, st_off, STC, s0, s1, P, M, qq):
@@ -267,12 +386,17 @@ def accept(lo, size, halo, G, pores, pidx, PT, PQ, PC, st_off, STC, STR, BR, reg
 # with the core rule bitmasks.
 def squeeze_tile(rng, lo, size, halo, cell, st_off, STC, STR, BR, regmask, jl, jr, jn, placed, types, pos, quat,
                  vox_off, VOXP, vox_h, OC, OR, sq_jobs, n_rounds, n_iter, insert_frac, EXC=None, EXC_TYPE=None,
-                 args=None, band=None):
+                 args=None, band=None, grid_nm=0.0, max_s=0.0):
     """insert the copies RSA could not place (at most insert_frac x movable molecules, >= 50, per round) into the jobs
     marked in sq_jobs, relax the molecules of those jobs, keep the overlap-free ones; a round that does not raise the
     count is undone. Instances are grouped by job (as pack_tile returns them). Returns types, pos, quat, placed.
     args: evaluator arguments (G, pores, pidx, PT, PQ, PC) of the tile (default: the whole cell); band: (band_m,
-    band_w) per region (Regions.band_arrays; default none)."""
+    band_w) per region (Regions.band_arrays; default none). grid_nm > 0: relax_fine with that grid cell (pack.squeeze.grid_nm);
+    max_s > 0: stop after max_s seconds (pack.squeeze.max_s): relaxation in chunks of 12 steps (same trajectory as one
+    call), the configuration reached is accepted as usual, no further rounds."""
+    import time
+    t_end = time.time() + max_s if max_s > 0 else None
+    chunk = 3 * WALL_EVERY
     typ = types.astype(np.int64); P = pos.astype(np.float64); Q = quat.astype(np.float64)
     J = np.repeat(np.arange(len(jl)), placed)
     vol_job = np.array([bool(sq_jobs[j]) and vox_off[jr[j] + 1] > vox_off[jr[j]] for j in range(len(jl))], bool)
@@ -296,8 +420,19 @@ def squeeze_tile(rng, lo, size, halo, cell, st_off, STC, STR, BR, regmask, jl, j
         typ2 = np.concatenate([typ, np.concatenate(nt)]); P2 = np.concatenate([P, np.concatenate(npos)])
         Q2 = np.concatenate([Q, nq]); J2 = np.concatenate([J, np.concatenate(nj)])
         reg = jr[J2].astype(np.int64); movable = vol_job[J2]
-        relax(lo, size, halo, *args, st_off, STC, STR, regmask, typ2, P2, Q2, reg, movable, OC, OR, n_iter,
-              H_MIN, STEP_MAX, ROT_MAX, WALL_EVERY)
+        rfn, hh = (relax_fine, float(grid_nm)) if grid_nm > 0 else (relax, H_MIN)
+        if t_end is None:
+            rfn(lo, size, halo, *args, st_off, STC, STR, regmask, typ2, P2, Q2, reg, movable, OC, OR, n_iter,
+                hh, STEP_MAX, ROT_MAX, WALL_EVERY)
+        else:
+            done = 0
+            while done < n_iter and time.time() < t_end:
+                k = min(chunk, n_iter - done)
+                tot = rfn(lo, size, halo, *args, st_off, STC, STR, regmask, typ2, P2, Q2, reg, movable, OC, OR, k,
+                          hh, STEP_MAX, ROT_MAX, WALL_EVERY)
+                done += k
+                if tot < 1e-3 * max(int(np.diff(st_off)[typ2[movable]].sum()), 1):
+                    break
         cs = len(OR) + int(np.diff(st_off)[typ2].sum()) + 1000
         keep = accept(lo, size, halo, *args, st_off, STC, STR, BR, regmask, typ2, P2, Q2, reg, movable, OC, OR, cs, cs * 14,
                       bm, bw)
@@ -312,6 +447,8 @@ def squeeze_tile(rng, lo, size, halo, cell, st_off, STC, STR, BR, regmask, jl, j
         if keep.sum() <= len(typ):
             break                                         # no gain: keep the previous configuration
         typ, P, Q, J = typ2[keep], P2[keep], Q2[keep], J2[keep]
+        if t_end is not None and time.time() >= t_end:
+            break                                         # pack.squeeze.max_s reached
     o = np.argsort(J, kind="stable")
     return (typ[o].astype(types.dtype), P[o].astype(pos.dtype), Q[o].astype(quat.dtype),
             np.bincount(J, minlength=len(jl)).astype(placed.dtype))

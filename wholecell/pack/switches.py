@@ -49,7 +49,13 @@ DEFAULTS = {
     #   rounds: insert-relax-accept rounds per tile; iterations: relaxation steps per round;
     #   insert_frac: missing copies inserted per round, as a share of the movable molecules (at least 50).
     #   Only label volume regions are squeezed (not shells, membranes or virtual regions).
-    "squeeze": {"scope": "none", "threshold": 0.97, "rounds": 4, "iterations": 60, "insert_frac": 0.15},
+    #   Pack-time tuning (2026-12-03; 0 = off, the v9 / B1 behaviour):
+    #   grid_nm: relaxation neighbour-grid cell (nm) of relax_fine (exact, same contacts; 0 = relax: cells of largest
+    #      movable + largest radius). skip_tile_fill: no squeeze in a tile whose jobs are placed >= this fraction by
+    #      mass (all regions). max_s: wall-time cap (s) of the squeeze of one tile, checked every 12 relaxation steps
+    #      and between rounds (the configuration reached is still accepted exactly; results then depend on CPU speed).
+    "squeeze": {"scope": "none", "threshold": 0.97, "rounds": 4, "iterations": 60, "insert_frac": 0.15,
+                "grid_nm": 0.0, "skip_tile_fill": 0.0, "max_s": 0.0},
     # P7 type-specific exclusion zones (origin: yeast wc3d.exclusion_zones / pack3d._in_exc). None in v7.
     #   list of {name, libs: [packed library ids], lib_prefixes: [...], around: {libs: [...], lib_prefixes: [...]},
     #   r_nm}: copies of the matching packed species (volume and shell jobs) may not have their centre within r_nm of
@@ -345,6 +351,12 @@ def load(pc: dict, region_names=None) -> Switches:
         _err("squeeze.scope", f"'{sq['scope']}' not one of {list(SCOPES)}" + (f"; did you mean '{near[0]}'?" if near else ""))
     if not 0.0 < float(sq["threshold"]) <= 1.0:
         _err("squeeze.threshold", f"expected a fraction in (0, 1], got {sq['threshold']!r}")
+    for k in ("grid_nm", "skip_tile_fill", "max_s"):
+        if not isinstance(sq[k], (int, float)) or isinstance(sq[k], bool) or float(sq[k]) < 0:
+            _err(f"squeeze.{k}", f"expected a number >= 0 (0 = off), got {sq[k]!r}")
+        sq[k] = float(sq[k])
+    if sq["skip_tile_fill"] > 1.0:
+        _err("squeeze.skip_tile_fill", f"expected a fraction in [0, 1], got {sq['skip_tile_fill']!r}")
     pr = out["budgets"]["per_region"] or {}
     if not isinstance(pr, dict):
         _err("budgets.per_region", "expected {region: {max_tries, give_up}}")
