@@ -57,5 +57,6 @@ yeast:
       features: nx_uniprot_yeast_features
       afdb_complex_dirs: ["{yeast_root}/inputs/afdb_yeast_dimers/homodimers", "{yeast_root}/inputs/afdb_yeast_dimers/heterodimers"]
       pdb_dir: yeast_pdb_cache
+      pdb_dirs_extra: ["{data_root}/data/inputs_cache/yeast_pdb_assemblies_2026-12-03/assemblies"]   # part A fetch
       sifts: "{data_root}/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz"
       nproc: 16

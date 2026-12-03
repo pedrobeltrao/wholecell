@@ -25,6 +25,7 @@ Config:
         features: <frozen input>       # UniProt REST table (wholecell.library.unified.load_features)
         afdb_complex_dirs: [<dir>, ...]  # AFDB complex models <modelEntityId>.cif.gz | .pdb (first hit wins)
         pdb_dir: <RCSB assembly cache> # <ID>-assembly<N>.cif.gz
+        pdb_dirs_extra: [<dir>, ...]   # further assembly folders (files fetched later), searched after pdb_dir
         sifts: <pdb_chain_uniprot.tsv.gz>
         curated: <dir>                 # curated:<id> entries: <id>.npz in the library layout (copied in, beads only)
         nproc: 16
@@ -140,10 +141,13 @@ def _cplx(job):
 def _pdb(job):
     ident, pdb, asm, chain_map, keep_nuc, orient = job
     try:
-        p = os.path.join(_G["pdb_dir"], f"{pdb}-assembly{asm}.cif.gz")
-        if not os.path.exists(p):
-            p2 = os.path.join(_G["pdb_dir"], f"{pdb.upper()}-assembly{asm}.cif.gz")
-            p = p2 if os.path.exists(p2) else None
+        p = None
+        for d in [_G["pdb_dir"]] + list(_G.get("pdb_dirs_extra") or []):
+            for n in (f"{pdb}-assembly{asm}.cif.gz", f"{pdb.upper()}-assembly{asm}.cif.gz", f"{pdb.lower()}-assembly{asm}.cif.gz"):
+                if os.path.exists(os.path.join(d, n)):
+                    p = os.path.join(d, n); break
+            if p:
+                break
         if p is None:
             return ident, None, dict(status="no_model", note=f"{pdb}-assembly{asm}.cif.gz not in the cache")
         af = U.af_chain_reader(_G["tar"], _G["idx"]) if _G.get("tar") and _G.get("idx") else None   # tm_graft
@@ -174,7 +178,7 @@ def build_monomers(want, tar, idx, feats, P=U.PRESET, nproc=16, lib=None, fidx=N
     """want: {entry id: accession}; fidx: tar_fragment_index (proteins with several AFDB fragment models, stitched);
     returns (PackedLib, {id: status})"""
     _G.update(tar=tar, idx=idx, feats=feats, P=P, fidx=fidx or {})
-    lib = lib or U.PackedLib()
+    lib = lib if lib is not None else U.PackedLib()   # an empty PackedLib is falsy (__len__)
     st = run_jobs(_mono, sorted(want.items()), nproc, lib, "monomers")
     return lib, st
 
@@ -182,16 +186,17 @@ def build_monomers(want, tar, idx, feats, P=U.PRESET, nproc=16, lib=None, fidx=N
 def build_af_complexes(rows, dirs, feats, P=U.PRESET, nproc=16, lib=None):
     """rows: [(entry id, modelEntityId, [acc per chain])]"""
     _G.update(dirs=list(dirs), feats=feats, P=P)
-    lib = lib or U.PackedLib()
+    lib = lib if lib is not None else U.PackedLib()   # an empty PackedLib is falsy (__len__)
     return lib, run_jobs(_cplx, rows, nproc, lib, "AF complexes")
 
 
-def build_pdb(rows, pdb_dir, sifts_df, feats, P=U.PRESET, nproc=16, lib=None, tar=None, idx=None):
-    """rows: [(entry id, pdb, assembly, {chain: acc}, keep_nucleic, orient)]; tar / idx: AFDB monomers for TM grafting"""
-    _G.update(pdb_dir=pdb_dir, sifts=sifts_df, feats=feats, P=P)
+def build_pdb(rows, pdb_dir, sifts_df, feats, P=U.PRESET, nproc=16, lib=None, tar=None, idx=None, pdb_dirs_extra=()):
+    """rows: [(entry id, pdb, assembly, {chain: acc}, keep_nucleic, orient)]; tar / idx: AFDB monomers for TM grafting;
+    pdb_dirs_extra: further assembly-file folders searched after pdb_dir"""
+    _G.update(pdb_dir=pdb_dir, sifts=sifts_df, feats=feats, P=P, pdb_dirs_extra=list(pdb_dirs_extra))
     if tar is not None:
         _G.update(tar=tar, idx=idx)
-    lib = lib or U.PackedLib()
+    lib = lib if lib is not None else U.PackedLib()   # an empty PackedLib is falsy (__len__)
     return lib, run_jobs(_pdb, rows, nproc, lib, "PDB assemblies")
 
 
@@ -281,7 +286,8 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
                          usecols=["PDB", "CHAIN", "SP_PRIMARY", "RES_BEG", "RES_END", "SP_BEG"], dtype=str)
         sf = sf[sf.PDB.isin({p[1].lower() for p in pdbs})]
         dedup = {p[0]: p for p in pdbs}
-        _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib, tar=tar, idx=idx)
+        _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib, tar=tar, idx=idx,
+                          pdb_dirs_extra=[_path(cfg, bdir, d) for d in uc.get("pdb_dirs_extra", [])])
         status.update(s3)
     for eid, v in curated:
         f = os.path.join(_path(cfg, bdir, uc["curated"]), f"{v}.npz")
