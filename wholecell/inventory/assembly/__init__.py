@@ -225,10 +225,7 @@ def _check_ingredient_steps(o, steps, name):
     o["steps"] = steps
 
 
-UNIFIED_ENUMS = {
-    "complex_portal.structure.source": ("rcsb", "sifts_index"),
-    "homo_oligomers.state_source": ("pdb_consensus", "uniprot_oligomer_n"),
-}
+UNIFIED_ENUMS = {}               # unified_v1 has one rule per decision (no enumerated alternatives)
 
 
 def _check_unified_steps(o, steps, name):
@@ -259,14 +256,12 @@ def _check_unified_steps(o, steps, name):
 
 
 # pools: unified (unified.py): inputs required, inputs optional, data optional
-NEEDS_UNIFIED = (["protein_table", "copies_table", "complex_portal", "afdb_heterodimers", "afdb_homodimers"],
-                 ["rcsb_cache", "sifts", "pdb_assemblies", "pdb_resolution", "uniprot_features", "uniprot_full",
-                  "uniprot_reviewed", "string_links", "intact_pairs", "paralog_pairs", "proteome_fasta", "af_pdb_interface", "pdb_assemblies_extra", "afdb_models_extra",
-                  "afdb_heterodimers_models", "afdb_homodimers_models"],
-                 ["curated_machines", "curated_machine_subunits", "shared_subunits", "structure_overrides",
-                  "free_pool_caps", "free_pool_cap_exceptions", "under_detected", "histone_classes", "monomeric_families",
-                  "homo_oligomer_audit", "legacy_oligomers", "homo_oligomer_exclude_regex", "apex_check_exclude",
-                  "nucleosome_count_json"])
+NEEDS_UNIFIED = (["protein_table", "copies_table", "complex_portal", "afdb_heterodimers", "afdb_homodimers", "sifts",
+                  "pdb_assemblies", "pdb_resolution"],
+                 ["uniprot_features", "uniprot_full", "uniprot_reviewed", "string_links", "proteome_fasta", "af_pdb_interface",
+                  "pdb_assemblies_extra", "encoded_in"],
+                 ["machines", "paralog_families", "histone_classes", "homo_oligomer_exclude_regex",
+                  "apex_check_exclude", "nucleosome_count_json", "preribosomes"])
 
 
 def check_params_unified(params: dict, o: dict):
@@ -275,15 +270,9 @@ def check_params_unified(params: dict, o: dict):
     for k in req:
         if not inputs.get(k):
             raise AssemblyConfigError(f"inventory.params.assembly_unified.inputs.{k} is required{_near(k, inputs)}")
-    so = o["complex_portal"]["structure"]["source"]
-    need = ["rcsb_cache", "pdb_assemblies"] if so == "rcsb" else ["sifts", "pdb_assemblies", "pdb_resolution"]
-    if o["complex_portal"]["structure"].get("residue_prefilter") == "sifts":
-        need += ["sifts"]
-    if o["homo_oligomers"]["state_source"] == "pdb_consensus":
-        need += ["sifts", "uniprot_reviewed"]
-    for k in need:
-        if not inputs.get(k):
-            raise AssemblyConfigError(f"inventory.params.assembly_unified.inputs.{k} is required by structure source {so}")
+    if not (inputs.get("uniprot_reviewed") or inputs.get("uniprot_full")):
+        raise AssemblyConfigError("inventory.params.assembly_unified.inputs.uniprot_reviewed or uniprot_full (Entry, Length) "
+                                  "is required by the homo-oligomer state rule")
     for k in inputs:
         if k not in req + opt:
             raise AssemblyConfigError(f"inventory.params.assembly_unified.inputs.{k}: unknown input{_near(k, req + opt)}")
@@ -338,8 +327,8 @@ def _unknown(inputs, data, known_in, known_data):
 
 
 UNIFIED_OUTS = ["ingredients.csv", "assemblies.tsv", "ledger.tsv", "gene_balance.tsv", "copies_rule.tsv", "gate.json",
-                "complexes_tried.csv", "oligomers.csv", "heterodimers.csv", "oligo_map.json", "assembly_steps.json",
-                "inventory_v0_complexed.tsv"]
+                "complexes_tried.csv", "machines.csv", "oligomers.csv", "heterodimers.csv", "oligo_map.json",
+                "assembly_steps.json", "inventory_v0_complexed.tsv"]
 
 
 def outputs_unified(cfg) -> list[str]:

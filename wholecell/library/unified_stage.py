@@ -14,11 +14,21 @@ Config:
       mode: unified
       unified:
         preset: unified_v1             # wholecell.library.unified.PRESET (overrides: params: {...})
-        species: <TSV>                 # assembly contract (one row per species): ing_id, kind, genes, accs (';'), stoich,
-                                       # struct_src = afdb_monomer:<acc> | afdb_complex:<modelEntityId> |
-                                       # pdb:<id>[/<assembly>] | curated:<id>; chain_map (pdb: 'A=P12345,B=P67890', the
-                                       # assembly file's author chain ids; copies 'A-2' follow 'A'); orient (pdb only:
-                                       # auto | none | ring_axis); keep_nucleic (pdb: chain ids of the species' own RNA)
+        species: <TSV>                 # assembly contract (one row per species; written by the unified assembly,
+                                       # assembly/ingredients.csv = assemblies.tsv + monomer rows, rev. 2026-12-03):
+                                       #   ing_id, kind, genes (';'), accs (';', UniProt per gene), stoich (';', per gene)
+                                       #   struct_src  afdb_monomer | afdb_complex | pdb      (no curated entries)
+                                       #   struct_id   afdb_monomer: <accession>; afdb_complex: <AFDB modelEntityId>;
+                                       #               pdb: '<pdb id, lower case>/<assembly id>' (local <ID>-assembly<N>)
+                                       #   chain_map   pdb: JSON {chain: UniProt accession}; keys = EXACT chain names of
+                                       #               the assembly file, every protein chain to build is listed
+                                       #               (symmetry copies 'A-2' listed explicitly; an unlisted chain is
+                                       #               not built, also when 'A' is listed); '' for AF / monomer rows
+                                       #   keep_nucleic pdb: JSON list of nucleic-acid chain names to build ('' = none)
+                                       #   dropped_chains pdb: JSON list of {chain, acc, why} the assembly did not count
+                                       #               (information only)
+                                       # orient (optional column; pdb only: auto | none | ring_axis), default auto.
+                                       # The assembly's stoich equals the chain counts of chain_map per accession.
         afdb_tar: <frozen input>       # AFDB v6 proteome tar
         afdb_tar_index: <json>         # accession -> (offset, size) of the F1 model (built once if missing)
         afdb_fragment_index: <json>    # accession -> fragment models (proteins > 2,700 residues; stitched; built once)

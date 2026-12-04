@@ -1,0 +1,9 @@
+# unified_v1 (rev. 2026-12-03): yeast pre-ribosome stages (approved cell-specific machines, decision 2026-12-03), run through
+# the same PDB builder as every machine (subunits / stoichiometry / chain map / rRNA from the entry); copies = the copies rule
+# over the assembly FACTORS (r-proteins raised, not rated). Stage, entry and location from the engine (preribosomes.STAGES).
+stage	pdb	comp_weights	reason
+preribo_90S	5wlc	{"nucleolus": 1.0}	90S pre-ribosome (SSU processome)
+preribo_60S_nucleolar	7r7a	{"nucleolus": 1.0}	nucleolar pre-60S ribosome (state E)
+preribo_60S_nucleoplasm	6ylh	{"nucleoplasm": 1.0}	nucleoplasmic pre-60S ribosome (Rix1-Rea1)
+preribo_60S_cytoplasm	5t62	{"cytosol": 1.0}	cytoplasmic pre-60S ribosome (Nmd3, Lsg1)
+preribo_40S	6fai	{"cytosol": 0.85, "nucleoplasm": 0.15}	pre-40S ribosome; assumption (engine): 15% still nuclear

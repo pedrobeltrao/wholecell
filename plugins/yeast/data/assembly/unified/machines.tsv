@@ -1,0 +1,17 @@
+# unified_v1 (rev. 2026-12-03, Pedro: machines = a plain list of PDB entries run through the same PDB builder as the
+# Complex Portal complexes, unified.pdb_machine): subunits, stoichiometry, chain map and kept RNA come from the assembly1 file
+# (the whole listed assembly is one particle); label = the entry title. copies: copies_rule | hook:<name> (geometry counts).
+# comp_weights = where the machine is (as the v9 curated table; blank = mass-weighted subunit weights, e.g. the 26S).
+# origin of the entries: ../curated_machines.tsv (yeast pipeline COMPLEXES @ e3b7448); FAS (a6b6) and Pma1 hexamer are yeast.
+machine	pdb	copies	comp_weights	membrane	reason
+nucleosome	1id3	hook:yeast_nucleosome_count	{"nucleoplasm": 1.0}		yeast nucleosome core particle (1ID3); copies = measured dyads on the chromosome arms + nucleosomal rDNA
+NPC	7n9f	hook:yeast_npc_count	{"nuclear_envelope": 1.0}	NE	yeast nuclear pore complex (7N9F); copies = inventory.N_NPC (areal density x nuclear surface)
+ribosome_80S	4v88	copies_rule	{"cytosol": 0.97, "ER": 0.03}		80S ribosome (4V88)
+proteasome_26S	6fvt	copies_rule			26S proteasome, single-capped (6FVT; 4CR2 of v9 holds one half of the 20S core)
+FAS	2uv8	copies_rule	{"cytosol": 1.0}		fatty acid synthase a6b6 (2UV8)
+CCT	4v94	copies_rule	{"cytosol": 1.0}		TRiC/CCT chaperonin (4V94)
+PolII	1wcm	copies_rule	{"nucleoplasm": 1.0}		RNA polymerase II (1WCM)
+PolI	4c3i	copies_rule	{"nucleolus": 1.0}		RNA polymerase I, 14 subunits (4C3I; 4C2M of v9 has two A43 chains in assembly 1)
+PolIII	5fj8	copies_rule	{"nucleoplasm": 1.0}		RNA polymerase III (5FJ8)
+Pma1_hexamer	7vh5	copies_rule	{"plasma_membrane": 1.0}		Pma1 H+-ATPase hexamer (7VH5); Pma1 / Pma2 pooled (paralog_families.tsv)
+V-ATPase	7tmr	copies_rule	{"vacuole": 1.0}		vacuolar V-ATPase V1Vo with Vph1 (7TMR; 6O7V of v9 is the Stv1 isoform and SIFTS maps its Vma1 to a strain accession)
