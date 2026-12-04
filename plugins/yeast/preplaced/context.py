@@ -1,6 +1,7 @@
 # origin: yeast scripts/s3_pack.py:main (stage-3 set-up before the pre-pass, lines "cell = ..." to "n_nuc -= n_rnuc") @ e3b7448
 # Changed: wrapped as the registered preplaced_context "yeast.s3"; the inventory tables are read as scripts/_common.py
-# load_inventory did; nothing else.
+# load_inventory did; nothing else. Next build (2026-12-04): ctx.cfg / ctx.bdir set (config data paths and the build's
+# packed library for the derived pre-placement geometry, wholecell/preplaced/libframe.py).
 """Yeast context of the serial pre-placed stage (wholecell/preplaced/serial.py): what the vendored stage 3 sets up
 before its pre-pass, unchanged and in the same order:
 
@@ -79,6 +80,6 @@ def context(cfg, bdir, params):
     from wholecell.preplaced import kern
     ctx = Context(cell=cell, lp=lp, exp3=exp3, log=log, mod=imp, emit=emit, pre_instances=wc3d.pre_instances,
                   ing=ing, oligo_map=oligo_map, tiles=tiles, measure=measure, inv_dir=inv_dir, lib_dir=C.LIB,
-                  w3d=C.W3D, seed=C.seed, K=kern.yeast(p3, c3), lib_path=lambda i: f"{C.LIB}/{i}.npz")
+                  w3d=C.W3D, seed=C.seed, K=kern.yeast(p3, c3), lib_path=lambda i: f"{C.LIB}/{i}.npz", cfg=cfg, bdir=bdir)
     ctx.state.update(n_nuc=n_nuc, n_rnuc=n_rnuc)
     return ctx

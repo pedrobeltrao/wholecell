@@ -3,6 +3,10 @@
 #         rdna_chromatin call @ e3b7448
 # Changed: registered serial builders (one per block); stream numbers are params. Numerics: pipeline/rdna.py,
 # wc3d.rdna_chromatin, pol2.py, origins.py, chromatin_sites.py, trna_telomeres.py (unchanged).
+# Changed (next build, 2026-12-04): params.pol_reference of yeast.rdna_transcription / yeast.pol2: the polymerase
+# elongation frame derived on the PDB-built library entry (wholecell/preplaced/libframe.py polymerase_frame) instead of
+# the vendored rdna.pol_frame, which needs the entry to BE the v9 structure (4C2M / 1WCM beads - their mean). Absent (v9):
+# unchanged.
 """Yeast nuclear structures on the chromatin (serial pre-placed builders).
 
 yeast.rdna_transcription  active rDNA genes in the nucleolus: Pol I, nascent pre-rRNA (90S on uncleaved transcripts),
@@ -22,6 +26,27 @@ import numpy as np
 from wholecell.registry import register
 
 
+def _pol_frame(ctx, rdna, lib_id, ref):
+    """params.pol_reference (next build): rdna.pol_frame of `lib_id` replaced by the frame of the reference file carried
+    onto the library entry (libframe.polymerase_frame); the vendored function stays for every other polymerase"""
+    from wholecell.preplaced import libframe
+    from wholecell.preplaced.context import data_path
+    E, accs = libframe.entry(ctx, lib_id)
+    c, u, e, d, fit = libframe.polymerase_frame(E, accs, data_path(ctx.cfg, ctx.bdir, ref))
+    ctx.log(f"  {lib_id} elongation frame from {fit['reference']} ({fit['ref_structure']}): {fit['shared_residues']} shared "
+            f"residues, median deviation {fit['median_dev_nm']} nm; exit {np.linalg.norm(np.cross(e - c, u)):.1f} nm from the DNA axis")
+    orig = getattr(rdna, "_pol_frame_vendored", rdna.pol_frame)
+    rdna._pol_frame_vendored = orig
+    derived = dict(getattr(rdna, "_pol_frame_derived", {}), **{lib_id: (c, u, e, d)})
+    rdna._pol_frame_derived = derived
+
+    def pol_frame(log=print, lib_id="PolI", lib_pdb="4C2M", ec_pdb="5M3F"):
+        if lib_id in derived:
+            return derived[lib_id]
+        return orig(log=log, lib_id=lib_id, lib_pdb=lib_pdb, ec_pdb=ec_pdb)
+    rdna.pol_frame = pol_frame
+
+
 def _thin_nucleosomes(pre, keep):
     nb = pre["nuc_brk"].copy(); nb[np.r_[False, ~keep[:-1]] & keep] = 1
     for key in ("nuc_pos", "nuc_q", "nuc_chain", "nuc_bp"):
@@ -35,6 +60,8 @@ def rdna_transcription(ctx, params):
     if not ctx.state["n_rnuc"]:
         return
     rdna = ctx.mod("rdna")
+    if params.get("pol_reference"):
+        _pol_frame(ctx, rdna, "PolI", params["pol_reference"])
     cell, exp3 = ctx.cell, ctx.exp3
     FGC, FGR = ctx.obs["fg"]
     gt0, gp0, gq0 = ctx.pre_instances()
@@ -69,6 +96,8 @@ def rdna_chromatin(ctx, params):
 @register("preplaced", "yeast.pol2")
 def pol2_engaged(ctx, params):
     pol2 = ctx.mod("pol2")
+    if params.get("pol_reference"):
+        _pol_frame(ctx, ctx.mod("rdna"), "PolII", params["pol_reference"])
     pre, exp3 = ctx.pre, ctx.exp3
     FGC, FGR = ctx.obs["fg"]
     gtx, gpx, gqx = ctx.pre_instances({k: v for k, v in pre.items() if not k.startswith("nuc_")})

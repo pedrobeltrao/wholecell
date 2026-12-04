@@ -3,13 +3,16 @@
 # B4: geometry primitives through ctx.K (no engine module), the pore count checked against params.n_pores, the
 # placed NPCs recorded as an instance group (module export, consumption).
 # npc-overlap fix (2026-11-17): params.drop_frozen (core context): frozen pre-placed instances overlapping an NPC are dropped.
+# Changed (next build, 2026-12-04): params.cyto_accs: check of the packed NPC entry's frame (ring axis z, cytoplasmic
+# filament nups at +z; wholecell/preplaced/libframe.py npc_axis); absent = no check (v10 / v9 unchanged).
 """Nuclear pore complexes at the geometry's pore positions (serial pre-placed builder `core.npc_pores`).
 
 One NPC per pore of the cell geometry (cell.npc_pos / cell.pores normals; the pores come from the geometry package,
 `pores.npz`, EM detections and random fill), library +z (cytoplasmic face) along the pore normal, random spin about
 it (stream `seed`). params: lib_id (scaffold structure of the organism: yeast 7N9F `NPC`, Jurkat 7R5K `NPC`),
 seed, n_pores (optional: the configured pore count; a package with another count is an error), ingredient (pool
-consumed, default = lib_id), drop_frozen (optional, core context: obstacle sets of frozen pre-placed layers, e.g.
+consumed, default = lib_id), cyto_accs (optional: UniProt accessions of cytoplasmic-filament nups; the packed
+entry's ring axis must be z and these nups at z > 0, else an error), drop_frozen (optional, core context: obstacle sets of frozen pre-placed layers, e.g.
 [centrioles, actin]), drop_tol_nm (default 0). Adds pre: npc_pos, npc_q, li_npc; obstacles: obs["npc"] (sphere trees
 of all NPCs).
 
@@ -34,6 +37,10 @@ def build(ctx, params):
     npc_pos = cell.npc_pos
     if params.get("n_pores") is not None and len(npc_pos) != int(params["n_pores"]):
         raise ValueError(f"core.npc_pores: the geometry has {len(npc_pos)} pores, config n_pores = {params['n_pores']}")
+    if params.get("cyto_accs"):             # next build: the PDB-built entry's frame is checked, not assumed
+        from wholecell.preplaced import libframe
+        E, accs = libframe.entry(ctx, params.get("lib_id", "NPC"))
+        ctx.log(f"NPC entry frame: {libframe.npc_axis(E, accs, params['cyto_accs'])}")
     q = np.empty(4); npc_q = []
     rng = np.random.default_rng(ctx.seed(params.get("seed", 5)))
     for u in cell.pores[:, 3:6]:          # NE normals

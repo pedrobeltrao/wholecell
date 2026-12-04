@@ -11,15 +11,21 @@
 #     v7 cytoskeleton) and CPX-2387, CPX-5989, CPX-5991 (Pol II 6drd and cohesin STAG1/STAG2 of the frozen chromatin
 #     rep5; assembly_v4 has Pol II as CPX-7481 and no cohesin complex): library TEMPLATE entries below
 #     (library.unified.templates: curated copies of the v10 files, no copies): the pack, validation and export of the
-#     pre-placed instances read them from the packed library. The chromatin consumption of CPX-2387 / CPX-5989 /
-#     CPX-5991 has no pack-table row (not deducted: ~27k Pol II / cohesin copies on top of the assembly's).
+#     pre-placed instances read them from the packed library. Their chromatin consumption is booked on the assembly
+#     species they stand for (preplaced.consumed_as below; 2026-12-04: before, ~27k Pol II / cohesin copies were packed
+#     on top of the chromatin's).
 # Changes here:
 #   microtubules: lattice json from the frozen v7 library folder (a packed library holds no side files next to its
 #     entries); consumption on the assembly species TUBA1B_TUBB4B_het (v10 ingredient TUBA1B-TUBB4B)
 #   cytoskeleton_rest: frozen-subset consumption on TUBA1B_TUBB4B_het / ACTB
 #   validate.loc_compare.preplaced_ingredient: MT_TUBA1B-TUBB4B -> TUBA1B_TUBB4B_het
-# Unchanged and fine on a packed library: polysome channel / disome (repo files, RIBO80S frame = v10 curated entry),
-# validate.lib_dir (unset: common.Inputs uses access.lib_dir -> the packed library), export (library cache via access).
+#   polysomes (2026-12-04, contract v5: RIBO80S = pdb:8yoo, a new frame): mRNA channel + disome pose derived on the
+#     library entry in the build (params.reference: plugins/jurkat/preplaced/data/RIBO80S_reference.npz, the 8YOO
+#     reference; wholecell/preplaced/libframe.py) instead of the v10 side files of the curated 6QZP entry
+#   npc: params.cyto_accs = check of the PDB-built entry's frame (ring axis z, cytoplasmic filaments RANBP2 / NUP214 /
+#     NUP88 at +z)
+# Unchanged and fine on a packed library: validate.lib_dir (unset: common.Inputs uses access.lib_dir -> the packed
+# library), export (library cache via access).
 library:
   unified:
     # pre-placed TEMPLATE entries (library.unified.templates: curated:<id> copies from library.unified.curated =
@@ -27,6 +33,14 @@ library:
     # and the three complexes of the frozen chromatin rep5 that the unified assembly does not have
     templates: [MT_TUBA1B-TUBB4B, F_ACTB, CPX-2387, CPX-5989, CPX-5991]
 preplaced:
+  # frozen chromatin rep5 (v10 templates, no species rows): consumption booked on the assembly species (stage.consumed_as;
+  # rule: the assembly's complex species, else one copy per protein chain of the template structure on the subunit
+  # species). CPX-2387 = Pol II 6DRD -> the assembly's Pol II CPX-7481; CPX-5989 = cohesin-STAG1 (chains SMC1A, SMC3,
+  # RAD21, STAG1); CPX-5991 = cohesin-STAG2 (template chains SMC1A, SMC3, RAD21: STAG2 is not in the structure).
+  consumed_as:
+    CPX-2387: {CPX-7481: 1}
+    CPX-5989: {SMC1A: 1, SMC3: 1, RAD21: 1, STAG1: 1}
+    CPX-5991: {SMC1A: 1, SMC3: 1, RAD21: 1}
   serial:
     builders:
     - name: npc
@@ -34,6 +48,7 @@ preplaced:
       params:
         lib_id: NPC
         seed: preplaced.npc
+        cyto_accs: [P49792, P35658, Q99567]   # RANBP2, NUP214, NUP88: cytoplasmic side = +z (checked on the entry)
         n_pores: 2696
         drop_frozen: [centrioles, actin]
     - name: microtubules
@@ -83,8 +98,7 @@ preplaced:
         ribosome: RIBO80S
         pool_region: null
         polysome_fraction: 0.7
-        channel: repo:plugins/jurkat/data/preplaced/RIBO80S_mrna_channel.npy
-        disome: repo:plugins/jurkat/data/preplaced/RIBO80S_disome_6I7O.npy
+        reference: repo:plugins/jurkat/preplaced/data/RIBO80S_reference.npz   # channel + disome derived on the entry
         transcripts:
           table: jurkat.mrna_table
           npz: pre_mrna_v1

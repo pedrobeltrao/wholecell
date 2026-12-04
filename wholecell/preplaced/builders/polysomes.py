@@ -8,6 +8,8 @@
 # at its measured position, +- a seeded nudge, and starts or continues a chain; Jurkat).
 # Changed (walk fix, 2026-11-18): NEW option params.walk (candidate search for the grown ribosomes, priors first);
 # default = the legacy walk above (yeast bitwise unchanged).
+# Changed (next build, 2026-12-04): NEW option params.reference: channel + disome derived on the library entry
+# (wholecell/preplaced/libframe.py); absent = the side files (v10 / v9 unchanged).
 """Polysomes (serial pre-placed builder `core.polysomes`).
 
 A share of the cytosolic ribosomes threaded on mRNAs. Each translated mRNA is one chain with its own ribosome count
@@ -49,6 +51,10 @@ Walk search (params.walk; walk fix 2026-11-18): {candidates, rounds, pick, dir_c
   centroid of the chain so far) or first; the chain ends only when rounds + 1 rounds give no fit. priors_first (with
   point priors): the priors of all chains are placed before any chain grows. Jurkat: config/cells/jurkat.yaml,
   docs/unification_criteria/B4_preplaced_addendum_polysomes_2026-11-18.md.
+
+Ribosome geometry: params.reference (next build) = a reference file of the mRNA channel and the unpushed disome pose
+  (plugins/<cell>/preplaced/data/<ribosome>_reference.npz), carried onto the library entry in the build
+  (wholecell/preplaced/libframe.py); absent = the side files params.channel / params.disome (v10 / v9).
 
 Adds pre: poly_*, li_ribo; state: transcripts (tx, tx_chains, tx_free), poly, n_mrna, channel. Core context: instance
 group "polysomes" (chain, origin 0 = EM prior / 1 = grown, er) with its RIBO80S consumption.
@@ -638,9 +644,12 @@ def build(ctx, params):
     cell, lp, exp3, log, K = ctx.cell, ctx.lp, ctx.exp3, ctx.log, ctx.K
     ribo = params.get("ribosome", "ribosome_80S")
     beads = access.load(ctx.lib_path(ribo))["beads"]
-    ch = np.load(_data_path(ctx, params.get("channel", f"lib:{ribo}_mrna_channel.npy"))).astype(np.float64)
-    dz = np.load(_data_path(ctx, params.get("disome", f"lib:{ribo}_disome_6I7O.npy")))
-    disome = (dz[:4], dz[4:7])
+    if params.get("reference"):            # next build: channel + disome derived on the library entry (libframe)
+        ch, disome = _derived_channel(ctx, params, ribo, beads)
+    else:                                  # v10 / v9: side files made for the curated entry
+        ch = np.load(_data_path(ctx, params.get("channel", f"lib:{ribo}_mrna_channel.npy"))).astype(np.float64)
+        dz = np.load(_data_path(ctx, params.get("disome", f"lib:{ribo}_disome_6I7O.npy")))
+        disome = (dz[:4], dz[4:7])
     obs_names = params.get("obstacles", ["other", "cortex", "fg"])
     OCs = [ctx.obs[k][0] for k in obs_names if k in ctx.obs]; ORs = [ctx.obs[k][1] for k in obs_names if k in ctx.obs]
     rib = _pool(ctx, params, ribo)
@@ -745,6 +754,25 @@ def build(ctx, params):
         ctx.state["polysome_stats"] = st
         log(f"polysomes: {n_in:,} ribosomes in chains of >= 2 = {st['polysome_fraction_of_pool']:.3f} of the pool {pool:,.0f}; "
             f"{len(chn):,} pre-placed, {pool - len(chn):,.0f} left to the packer")
+
+
+def _derived_channel(ctx, params, ribo, beads):
+    """params.reference (next build): the mRNA channel and the collided-disome pose of the reference file carried onto
+    the library entry of `ribo` (wholecell/preplaced/libframe.py: superposition on the shared (UniProt accession,
+    residue number) residues; push recomputed on the entry's own trees: the walk tree of params.walk_tree_per and the
+    library tree). Returns channel (n, 3), (quaternion w,x,y,z, translation)."""
+    from wholecell.preplaced import libframe
+    E, accs = libframe.entry(ctx, ribo)
+    ch, M, t, fit = libframe.ribosome_geometry(E, accs, _data_path(ctx, params["reference"]))
+    stc, str_ = sphere_tree(np.asarray(beads, np.float64), per=int(params.get("walk_tree_per", 550)))
+    tol = float(getattr(ctx.K.p3, "TOL", 0.3))
+    push = libframe.disome_push(M, t, [(stc, str_), (np.asarray(E["st_c"], np.float64), np.asarray(E["st_r"], np.float64))], tol)
+    tp = t + push * t / np.linalg.norm(t)
+    ctx.log(f"ribosome geometry of {ribo} from {fit['reference']} ({fit['ref_structure']}): {fit['shared_residues']} shared "
+            f"residues, median deviation {fit['median_dev_nm']} nm; channel {len(ch)} points; disome pushed {push:.2f} nm "
+            f"(centre distance {np.linalg.norm(tp):.1f} nm, trailing entry - leading exit {np.linalg.norm(M @ ch[-1] + tp - ch[0]):.2f} nm)")
+    ctx.state["ribosome_geometry"] = dict(fit, disome_push_nm=push, channel=ch, disome_q=libframe.quat_of(M), disome_t=tp)
+    return ch, (libframe.quat_of(M), tp)
 
 
 def _data_path(ctx, v):

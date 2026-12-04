@@ -434,3 +434,167 @@ class YeastX5SuiteAdapter:
 
 
 register("validate_adapter", "yeast_x5")(YeastX5SuiteAdapter)
+
+
+class YeastCoreSuiteAdapter:
+    """Next build (yeast_next, 2026-12-04): the suite adapter on CORE outputs only (no engine/work validation files, no
+    YCT1). The core steps (placement, crowding, densities, manifest) are rules of their own, as for Jurkat; this adapter
+    supplies only what the core has no yeast definition for:
+      C1  loc_inputs(): model shares per ORF with the common metric. intended = the core protein table's comp_weights
+          (inventory/yeast/protein_table.parquet, localization.COMP_CLASS); placed = placed copies per packing region of
+          every library entry containing the gene (core pack: tiles' job tables via common.tile_sums + the pre-placed
+          index, pre-placed group -> region as validate.densities.preplaced_group_volume, overrides
+          validate.suite.loc.preplaced_group_region), region -> class = localization.REGION_CLASS (the YCT1 types.json
+          'regions' definition of localization.model_shares, on the core pack). Reference sets: the yeast loaders
+          (validate_loc_inputs.py --refs-only, test split).
+      C6  copies_reference(): Das 2026 / Ho 2018 tables (same dump).
+      C17 the model vacuole numbers of the geometry log.
+    Every other yeast-code number (stage 4, validate_all) is not computed in the next build (config validate.suite
+    .extras_na / proximity_na say so)."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.lc = (ctx.sc.get("loc") or {})
+
+    def get(self, check):
+        return getattr(self, check.lower(), None)
+
+    def _dump(self):
+        import subprocess
+        import sys
+        d = os.path.join(self.ctx.out, "adapter", "loc_inputs")
+        if not os.path.exists(os.path.join(d, "region_class.json")):
+            here = os.path.dirname(os.path.abspath(__file__))
+            env = dict(os.environ, OPENBLAS_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1")
+            subprocess.run([sys.executable, os.path.join(here, "validate_loc_inputs.py"), "--bdir", self.ctx.bdir, "--out", d,
+                            "--refs-only"], check=True, env=env)
+        return d
+
+    def placed_by_region(self):
+        """{library entry: {region name: placed copies}} of the core pack (packed tiles + pre-placed index)"""
+        import numpy as np
+        from wholecell.validate import common, regions as R_
+        cfg, bdir = self.ctx.cfg, self.ctx.bdir
+        inp = common.Inputs(cfg, bdir)
+        RN = R_.names(R_.load_regions(cfg, inp))
+        libs = json.load(open(inp["libs"]))["libs"]
+        S = common.tile_sums(inp, common.cache_path(bdir, "tile_sums.npz"), nproc=min(8, common.nprocs(cfg, self.ctx.kw)))
+        out = {}
+        for li, ri in zip(*np.nonzero(S["pla"])):
+            d = out.setdefault(str(libs[li]), {})
+            d[RN[ri]] = d.get(RN[ri], 0.0) + float(S["pla"][li, ri])
+        if inp.has("preplaced_libs") and inp.has("preplaced_types"):
+            PL = json.load(open(inp["preplaced_libs"]))
+            cnt = np.bincount(np.load(inp["preplaced_types"], mmap_mode="r"), minlength=len(PL))
+            grp = json.load(open(inp["preplaced_groups"])) if inp.has("preplaced_groups") else [None] * len(PL)
+            gv = dict(((cfg.get("validate") or {}).get("densities") or {}).get("preplaced_group_volume") or {})
+            gv.update(self.lc.get("preplaced_group_region") or {})
+            default = (((cfg.get("validate") or {}).get("densities") or {}).get("default_region")) or RN[0]
+            for i, (l, c) in enumerate(zip(PL, cnt)):
+                g = grp[i]
+                k_ = f"{g}[{grp[:i].count(g)}]"
+                v = gv.get(k_, gv.get(g, default))
+                split = v if isinstance(v, dict) else {v: 1.0}
+                d = out.setdefault(str(l), {})
+                for reg, f_ in split.items():
+                    if reg not in RN:
+                        raise ValueError(f"yeast_core loc: pre-placed group {g} -> '{reg}' is not a packing region")
+                    d[reg] = d.get(reg, 0.0) + f_ * float(c)
+        return out
+
+    def lib_genes(self):
+        """library entry -> gene tokens: the library species table (library/species_unified.tsv, else the pack table),
+        templates from validate.suite.loc.template_genes ("species:<id>" = that row's genes)"""
+        import pandas as pd
+        bdir = self.ctx.bdir
+        p = os.path.join(bdir, "library", "species_unified.tsv")
+        if not os.path.exists(p):
+            p = os.path.join(bdir, "inventory", "pack_table.tsv")
+        T = pd.read_csv(p, sep="\t", usecols=["ing_id", "genes"], keep_default_na=False, dtype=str)
+        G = {i: [g.strip().upper() for g in str(gs).split(";") if g.strip()] for i, gs in zip(T.ing_id, T.genes)}
+        for lib, toks in (self.lc.get("template_genes") or {}).items():
+            gs = []
+            for t in toks:
+                gs += G.get(t.split(":", 1)[1], []) if str(t).startswith("species:") else [str(t).upper()]
+            G[lib] = gs
+        return G
+
+    def loc_inputs(self):
+        import pandas as pd
+        d = self._dump()
+        comps = json.load(open(os.path.join(d, "classes.json")))["classes"]
+        refs = json.load(open(os.path.join(d, "refs_test.json")))
+        g2o = json.load(open(os.path.join(d, "gene_to_orf.json")))
+        RC = json.load(open(os.path.join(d, "region_class.json")))
+        rclass = dict(zip(RC["region_names"], RC["region_class"]))
+        cclass = RC["comp_class"]
+        # intended: core protein table
+        T = pd.read_parquet(os.path.join(self.ctx.bdir, "inventory", "yeast", "protein_table.parquet"),
+                            columns=["orf", "comp_weights", "copies_per_cell", "mass_da"])
+        mass, intended = {}, {}
+        for orf, cw, n, md in zip(T.orf, T.comp_weights, T.copies_per_cell, T.mass_da):
+            s_ = {}
+            for c, v in json.loads(cw).items():
+                k = cclass.get(c)
+                if k:
+                    s_[k] = s_.get(k, 0.0) + v
+            z = sum(s_.values()) or 1.0
+            intended[orf] = {k: v / z for k, v in s_.items()}
+            mass[orf] = float(n) * float(md)
+        # placed: placed copies per region of every library entry that contains the gene (gene counted once per entry)
+        G = self.lib_genes()
+        placed, unmapped = {}, set()
+        for lib, regs in self.placed_by_region().items():
+            for g in dict.fromkeys(G.get(lib, [])):
+                orf = g2o.get(g)
+                if not orf:
+                    unmapped.add(g); continue
+                dd = placed.setdefault(orf, {})
+                for reg, c in regs.items():
+                    k = rclass.get(reg)
+                    if k:
+                        dd[k] = dd.get(k, 0.0) + c
+        placed = {o: {k: v / sum(dd.values()) for k, v in dd.items()} for o, dd in placed.items() if sum(dd.values()) > 0}
+        json.dump(dict(unmapped_gene_tokens=sorted(unmapped), n_orf_placed=len(placed), n_orf_intended=len(intended)),
+                  open(os.path.join(d, "model_side.json"), "w"), indent=1)
+        cls = lambda p: {c: p[c] for c in comps if c in p}        # class order (locmetrics: ties -> first class in order)
+        model = {"intended": {o: (cls(p), mass.get(o, 0.0)) for o, p in intended.items()},
+                 "placed": {o: (cls(p), mass.get(o, 0.0)) for o, p in placed.items()}}
+        return dict(comps=comps, sets=refs, model=model, legacy={}, report_only={"CYCLoPs"}, legacy_file="")
+
+    def copies_reference(self):
+        import pandas as pd
+        d = self._dump()
+        D = pd.read_csv(os.path.join(d, "copies_das2026.tsv"), sep="\t")
+        H = pd.read_csv(os.path.join(d, "copies_ho2018.tsv"), sep="\t")
+        return dict(key="orf", sets={"das2026": pd.Series(D.das.values, index=D.orf.astype(str)),
+                                     "ho2018": pd.Series(H.ho.values, index=H.orf.astype(str))},
+                    independent={"das2026"}, plan={("das2026", "spearman"): 0.81}, legacy={},
+                    file="adapter/loc_inputs/copies_{das2026,ho2018}.tsv (yeast copy_numbers.py tables)")
+
+    def c17(self):
+        """model vacuole: the geometry generator's log line (volume, surface, sphericity) when this build made the
+        package, else the vacuole volume of the core geometry measures (geometry/measures.json, reused package)"""
+        rows = []
+        mp = os.path.join(self.ctx.bdir, "geometry", "measures.json")
+        lp = os.path.join(self.ctx.bdir, "logs", "engine_geometry_package.log")
+        if not os.path.exists(lp) and os.path.exists(mp):
+            M = json.load(open(mp)).get("region_volumes_mc") or {}
+            v = (M.get("volume_um3") or {}).get("vacuole_lumen")
+            if v is not None:
+                rows.append(row("C17", "yeast.model_vacuole_volume_um3", float(v), unit="um3", direction="report",
+                                source="core (geometry measures)", file="geometry/measures.json",
+                                note=f"Monte-Carlo region volume, 95% CI +- {(M.get('ci95_um3') or {}).get('vacuole_lumen')} um3"))
+            return rows
+        if os.path.exists(lp):
+            for line in open(lp):
+                m = re.search(r"vacuole: 1 compartment, ([\d.]+) um3, surface ([\d.]+) um2, sphericity ([\d.]+)", line)
+                if m:
+                    for k, v, u in (("volume_um3", m.group(1), "um3"), ("surface_um2", m.group(2), "um2"), ("sphericity", m.group(3), "")):
+                        rows.append(row("C17", f"yeast.model_vacuole_{k}", float(v), unit=u, direction="report",
+                                        source=SRC_YEAST + " (geometry log)", file="logs/engine_geometry_package.log"))
+                    break
+        return rows
+
+
+register("validate_adapter", "yeast_core")(YeastCoreSuiteAdapter)

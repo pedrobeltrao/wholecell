@@ -17,7 +17,10 @@
   test_pdb_missing_blobs     PDB chain (SIFTS segment with an offset, an expression tag outside it, an internal gap):
                              residues of the mature UniProt sequence not observed = one 1.5x blob per segment, anchored
                              like AF blobs (terminal: adjacent residue; internal: midpoint of the flanks); tag and signal
-                             peptide make no blob; mass = mature mass; missing_blobs off = observed residues only
+                             peptide make no blob; mass = mature mass; missing_blobs off = observed residues only;
+                             observed residues inside a cleaved peptide are kept (no cleavage of deposited residues)
+  test_no_graft_no_rescue    no TM grafting / slab rescue in unified_v1; two parallel TM layers (gap junction) are not
+                             one slab (rejected), one layer is
   test_access_packed         wholecell.library.access: packed library of a build (manifest of packed references, species
                              ledger names, np.load-style entries, folder-style load_named) and per-file builds unchanged
 """
@@ -243,6 +246,35 @@ def test_pdb_missing_blobs():
     P = dict(U.PRESET, missing_blobs=False)
     e0, _ = U.assemble([U.prepare_chain(chs[0], f, P, af=False)], "pdb:9zzz", P=P)
     assert e0["meta"]["n_blobs"] == 0 and e0["meta"]["cls"] == "full" and e0["meta"]["n_res"] == 25
+    # observed residues of a deposited chain are never cleaved (CASP1 CARD filament: PROPEP 1-119 observed); the
+    # cleaved range only stays out of the missing-residue blobs
+    f2 = dict(f, cleaved=[("SIGNAL", 1, 20), ("PROPEP", 21, 55)])
+    e2, _ = U.assemble([U.prepare_chain(chs[0], f2, af=False)], "pdb:9zzz")
+    m2, a2 = e2["meta"], e2["arrays"]
+    assert m2["n_explicit"] == 25 and m2["n_cut"] == 0 and list(a2["resnum"][:5]) == [51, 52, 53, 54, 55]
+    assert list(a2["blob_a"]) == [62, 81] and list(a2["blob_b"]) == [66, 100], "no blob for the cleaved 21-50"
+    assert abs(m2["mass_kda"] - U.res_mass(useq[50:]) / 1e3) < 1e-3
+    f3 = dict(f, cleaved=[("PROPEP", 1, 100)])            # all observed: the chain is kept whole (no 'no_residues')
+    assert U.assemble([U.prepare_chain(chs[0], f3, af=False)], "pdb:9zzz")[0]["meta"]["n_explicit"] == 25
+
+
+def test_no_graft_no_rescue():
+    import inspect
+    assert not {"tm_graft", "slab_rescue"} & set(U.PRESET), "TM grafting and the slab rescue are not unified_v1 rules"
+    assert "af_model" not in inspect.signature(U.build_pdb_assembly).parameters
+    assert "rescue" not in inspect.signature(U.orient_slab).parameters
+    assert not hasattr(U, "graft_missing_tm") and not hasattr(U, "af_chain_reader")
+    # two membranes (gap junction: two hemichannels 8 nm apart): at most half the TM residues fit one slab -> rejected
+    rng = np.random.default_rng(7)
+    n = 400
+    xy = rng.uniform(-4, 4, (n, 2))                      # ~8 nm wide layers
+    z = np.r_[rng.normal(0, 0.5, n // 2), rng.normal(8.0, 0.5, n // 2)]
+    xyz = np.c_[xy, z]
+    tm = np.ones(n, bool)
+    o, info = U.orient_slab(xyz, tm, np.zeros(n, bool), np.zeros(n, bool))
+    assert o is None and info["fail"] == "no convincing membrane slab" and info["frac_tm_in_slab"] <= 0.6, info
+    o, info = U.orient_slab(xyz[: n // 2], tm[: n // 2], np.zeros(n // 2, bool), np.zeros(n // 2, bool))
+    assert o is not None, "one hemichannel = one slab"
 
 
 if __name__ == "__main__":

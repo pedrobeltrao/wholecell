@@ -4,9 +4,8 @@
 #
 # What reads what (2026-12-03, consumers wiring):
 #   core consumers (pack, core validation steps placement / crowding / densities, export tiles_v2 / cell_entry /
-#     meshpoly): the packed library through access.py (validate.lib_dir null below; the suite adapter's core_inputs
-#     switch to the packed library and the library's own trees when library/packed exists).
-#   vendored yeast engine (pre-placed context yeast.s3 + yeast builders, s4_validate, validate_all, s5_encode): reads
+#     meshpoly): the packed library through access.py (validate.lib_dir null below; suite adapter yeast_core).
+#   vendored yeast engine (pre-placed context yeast.s3 + yeast builders; 2026-12-04: no engine validation / YCT1 step): reads
 #     <YC_LIB>/<id>.npz files only (plugins/yeast/engine, never edited). engine/lib is therefore a FORMAT VIEW:
 #       yeast_engine_lib (before the assembly; no library yet): the files listed in plugins/yeast/data/engine_lib_next.tsv
 #         (md5-checked) from the frozen v9 engine library nx_curated_v9_lib: what the assembly plugin machines read
@@ -37,12 +36,19 @@ preplaced:
     context_params:
       pack_per: 0                  # library pack of the pre-placed context = the library's own (adaptive) trees
       engine: {tile_nm: 500.0, pack_per: 0}   # merged into yeast.yaml's *yeast_engine layout: the unified_v1 tile size (YC_TILE_NM)
-    # = the yeast.yaml list; one change: the Cvt builder places the unified assembly's Ape1 dodecamer / Ams1 dimer species
-    # (v9 library types APE1_oligo / AMS1_oligo, engine constants of cvt.py)
+    # = the yeast.yaml list; changes: the Cvt builder places the unified assembly's Ape1 dodecamer / Ams1 dimer species
+    # (v9 library types APE1_oligo / AMS1_oligo, engine constants of cvt.py); the amphiphysin builder the assembly's
+    # Rvs161-Rvs167 species (het; v9 type RVS161_RVS167_het, which no species uses: pool 0, 0 placed in yeast_test2);
+    # 2026-12-04 (contract v5: NPC = pdb:7n9f, ribosome_80S = pdb:4v88 built by the unified builder): the NPC frame is
+    # checked (npc cyto_accs), the FG anchors are read off the NPC entry (fg_mesh anchors: library) and the polysome mRNA
+    # channel / disome pose are derived on the ribosome entry (polysomes reference:
+    # plugins/yeast/preplaced/data/ribosome_80S_reference.npz) instead of the v9 caches in engine/lib; the Pol I / Pol II
+    # elongation frames of the rDNA / Pol II builders are derived on the PolI (4c3i) / PolII (1wcm) entries (pol_reference;
+    # the vendored rdna.pol_frame asserts the v9 entries 4C2M / 1WCM - mean) (wholecell/preplaced/libframe.py)
     builders:
     - name: npc
       builder: core.npc_pores
-      params: {lib_id: NPC, seed: 5}
+      params: {lib_id: NPC, seed: 5, cyto_accs: [P40477, P40368, Q02647]}   # NUP159, NUP82, DYN2 (cytoplasmic filament complex) at +z
     - name: microtubules
       builder: core.microtubules_mtoc
       params: {seed: 31}
@@ -61,16 +67,16 @@ preplaced:
       params: {seed: 73}
     - name: fg_mesh
       builder: core.fg_mesh
-      params: {seed: 37}
+      params: {seed: 37, anchors: library}
     - name: rdna
       builder: yeast.rdna_transcription
-      params: {seed: 41}
+      params: {seed: 41, pol_reference: repo:plugins/yeast/preplaced/data/PolI_reference.npz}   # Pol I frame on the 4C3I entry
     - name: rdna_chromatin
       builder: yeast.rdna_chromatin
       params: {seed: 9, n_chains: 8}
     - name: pol2
       builder: yeast.pol2
-      params: {seed: 91}
+      params: {seed: 91, pol_reference: repo:plugins/yeast/preplaced/data/PolII_reference.npz}   # Pol II frame on the 1WCM entry
     - name: origins
       builder: yeast.origins
       params: {seed: 77}
@@ -99,7 +105,7 @@ preplaced:
       params: {seed: 69}
     - name: amphiphysin
       builder: yeast.amphiphysin
-      params: {seed: 67}
+      params: {seed: 67, het: CPX_1335_RVS161_RVS167_amphiphysin_comple}
     - name: actin_patches
       builder: yeast.actin_patches
       params: {seed: 41}
@@ -124,8 +130,7 @@ preplaced:
         n_mrna: 30000
         ribosome: ribosome_80S
         polysome_fraction: 0.835
-        channel: lib:ribosome_80S_mrna_channel.npy
-        disome: lib:ribosome_80S_disome_6I7O.npy
+        reference: repo:plugins/yeast/preplaced/data/ribosome_80S_reference.npz   # channel + disome derived on the entry
         transcripts: {provider: yeast.mrna_gene_table}
         exclusion_zones: yeast.ribosome_exclusion
         tether: yeast.mrna_tether
@@ -140,8 +145,59 @@ preplaced:
     - name: mrnp
       builder: core.mrnp_ends
       params: {seed: 37, pab: PAB1, cap: CDC33}
+# Validation and export (2026-12-04, DECISION: one pipeline for both cells): the Jurkat structure. The core validation
+# steps run as their own rules on the core outputs (pack tiles, pre-placed index, packed library, geometry package), then
+# manifest and the common suite; no vendored yeast validation step and no YCT1 encoding (s5_encode, engine_pack_view,
+# features, s4_validate and validate_all are not in this chain; v9 yeast.yaml keeps them). The suite adapter yeast_core
+# (plugins/yeast/validate_adapter.py) reads only core outputs + the yeast reference tables.
 validate:
   lib_dir: null                    # the packed library (common.Inputs.lib_dir -> access.lib_dir); v9: "{build}/engine/lib"
+  steps: {placement: true, crowding: true, densities: true}   # v9: false (run inside the suite); loc_compare, ribosome_nn,
+                                   # chromatin: skipped (no yeast configuration; their yeast checks were validate_all's)
+  suite:
+    adapter: yeast_core            # v9: yeast_x5 (reads engine/work validation files)
+    core_steps: []                 # the core steps are rules of their own (validate/), not run inside the suite
+    reference:                     # no-regression reference: the v9 build (yeast.yaml's X5 reference suite is not on disk)
+      build: "{results_root}/yeast/20261123-329246b-s0-v9"
+      suite: "{results_root}/yeast/20261123-329246b-s0-v9/validate/suite.json"
+    notes:
+      C8/a.containment_rate_per_1e6: >-
+        all from shells (peripheral bands, side 0, d1 20-25 nm): the packer draws band centres in pack.vox_nm 4 nm seed
+        voxels (voxel centre |SDF| < d1) with jitter, so centres reach d1 + ~3 nm; the core test allows d1 + 0.5 nm
+        (yeast_next_test 3 tiles: 91 of 2,430 shell instances, excess 0.5-2.3 nm over d1 + 0.5, no label failure;
+        r2_yeast_validate/shell_containment_diag.json)
+    loc:                           # C1 (common metric): placed shares per ORF from the core pack (adapter yeast_core)
+      # pre-placed library entries without a species row: their genes (as the YCT1 encoder's PREPASS_META, + 3 templates
+      # the encoder left gene-less); "species:<id>" = the genes of that species row
+      template_genes:
+        F_actin: [ACT1]
+        MT_tubulin: [TUB1, TUB2]
+        gTuRC_nuc: [TUB4, SPC97, SPC98, SPC110]
+        gTuRC_cyto: [TUB4, SPC97, SPC98]
+        TPM1_coil: [TPM1]
+        CP_cap: [CAP1, CAP2]
+        Pil1_dimer: [PIL1]
+        Lsp1_dimer: [LSP1]
+        Vac8_Nvj1: [VAC8, NVJ1]
+        ribosome_80S_RAC: ["species:ribosome_80S", SSZ1, ZUO1]
+      # pre-placed group -> packing region of its instances (default: validate.densities.preplaced_group_volume, which
+      # books these three as not_counted)
+      preplaced_group_region:
+        NE_pore_NPC: NE_pore_NPC
+        atp_synthase_dimers: mem_MITO_IM
+        eisosomes: mem_PM
+    proximity_na: >-
+      dropped in the next build: the yeast proximity AUROC (validate_all: GPU contacts on the YCT1 tiles) has no core
+      equivalent; the common contact counting comes with BD v2 (plan s6.1)
+    extras_na:
+      - {metric: yeast.validate_all, kind: dropped, reason: "next build: validate_all (YCT1 readers) not run: ribosome
+          cryo-ET NN (C12), Hi-C / chromatin / nucleosome stats (C13), image N/C (C3), proximity (C15), tRNA nucleolus,
+          silent chromatin, DNase, kinase localisation, ER ribosome density, mRNA localisation, condensate control,
+          diffusion sweeps"}
+      - {metric: yeast.s4_validate, kind: dropped, reason: "next build: stage-4 bead clash / containment / densities replaced
+          by the core placement, crowding and densities steps (C7, C8, C9, C11)"}
+export:
+  steps: null                      # = [all] (regions, cell_entry, sim_manifest, tiles_v2), as Jurkat; v9: 3 steps, no sim_manifest
 plugin_steps:
   # inventory (composition / localisation / assembly)
   - id: yeast_engine_setup
@@ -203,41 +259,3 @@ plugin_steps:
     after: [yeast_engine_lib_packed]
     before: [preplaced_serial]
     params: {engine: *yeast_engine_next}
-  # validation (yeast checks without a common definition yet; the suite adapter yeast_x5 reads their outputs)
-  - id: yeast_engine_pack_view
-    stage: validate
-    run: yeast.engine_pack_view
-    inputs: [pack/summary.json, preplaced/serial/preplaced.npz]
-    outputs: [engine/work/yc3d/pack_summary.parquet, engine/work/yc3d/expected_totals.parquet]
-    params: {engine: *yeast_engine_next}
-  - id: yeast_features
-    stage: validate
-    run: yeast.engine_script
-    threads: 8
-    after: [yeast_engine_view]
-    outputs: [engine/work/features/protein_features.parquet]
-    params: {engine: *yeast_engine_next, cwd: pipeline, script: features.py, log: features.log}
-  - id: yeast_s4_validate
-    stage: validate
-    run: yeast.engine_script
-    threads: max
-    after: [yeast_engine_pack_view]
-    outputs: [engine/work/results/wholecell3d_validation.json, engine/work/yc3d/libpack_meta.npz]
-    before: [validate_suite]
-    params: {engine: *yeast_engine_next, cwd: scripts, script: s4_validate.py, log: s4_validate.log}
-  - id: yeast_validate_all
-    stage: validate
-    run: yeast.validate_all
-    threads: max
-    gpu: true
-    after: [yeast_s4_validate, yeast_features, yeast_s5_encode]
-    before: [validate_suite]
-    params: {engine: *yeast_engine_next, gpus: 1, python: "{yeast_python}"}
-  # export (YCT1, the legacy viewer encoding: input of some yeast validation scripts)
-  - id: yeast_s5_encode
-    stage: export
-    run: yeast.engine_script
-    threads: max
-    after: [yeast_s4_validate]
-    params: {engine: *yeast_engine_next, cwd: scripts, script: s5_encode.py, log: s5_encode.log,
-             python: "{yeast_python}"}

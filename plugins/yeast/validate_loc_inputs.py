@@ -1,6 +1,9 @@
 """Yeast C1 reference adapter, model + reference side (A8 phase 2): dump what the common localisation metric needs.
 
-    python plugins/yeast/validate_loc_inputs.py --bdir <build> --out <dir>
+    python plugins/yeast/validate_loc_inputs.py --bdir <build> --out <dir> [--refs-only]
+
+--refs-only (next build, adapter yeast_core): the reference side only (no YCT1 types.json, no engine inventory), plus
+gene_to_orf.json (SGD names -> ORF) and region_class.json (localization.REGION_CLASS / COMP_CLASS).
 
 Runs the build's own snapshot of the vendored yeast code (<build>/_code/plugins/yeast/engine, read-only; the code that
 wrote the build's localization_test.json) with YC_WORK=<build>/engine/work, and calls (no numerics of its own):
@@ -22,6 +25,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bdir", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--refs-only", action="store_true",
+                    help="reference side only (no model_shares: it reads the YCT1 types.json); adds gene_to_orf.json and "
+                         "region_class.json (next build, suite adapter yeast_core: model side from the core pack)")
     a = ap.parse_args()
     code = os.path.join(a.bdir, "_code", "plugins", "yeast", "engine")
     if not os.path.isdir(os.path.join(code, "pipeline")):
@@ -30,10 +36,18 @@ def main():
     work = os.path.join(a.bdir, "engine", "work")
     os.environ.update(YC_WORK=work, YC_LIB=os.path.join(a.bdir, "engine", "lib"), YC_PDB=os.path.join(a.bdir, "engine", "pdb"),
                       YC_SEED="0", YC_NPROC="1")
+    if os.path.isdir(os.path.join(a.bdir, "engine", "root")):     # the build's engine root (data links; bridge.environ)
+        os.environ["YC_ROOT"] = os.path.join(a.bdir, "engine", "root")
     sys.path[:0] = [os.path.join(code, "pipeline"), os.path.join(code, "validation")]
     import localization as LZ  # noqa: E402
     from splits import protein_split  # noqa: E402
     os.makedirs(a.out, exist_ok=True)
+    if a.refs_only:
+        json.dump(LZ.gene_to_orf(), open(os.path.join(a.out, "gene_to_orf.json"), "w"))
+        import tiles3d  # noqa: E402  (packing region names, the order of REGION_CLASS)
+        json.dump(dict(region_names=list(tiles3d.REGION_NAMES), region_class=LZ.REGION_CLASS, comp_class=LZ.COMP_CLASS),
+                  open(os.path.join(a.out, "region_class.json"), "w"))
+        return refs(a, LZ, protein_split, code)
     M = LZ.model_shares()
     # assigned (intended) shares: the engine's inventory.build() recomputes the X5 localisation; a build made with another
     # localisation preset (B5: common) takes them from its own core protein table instead (same class map)
@@ -60,12 +74,17 @@ def main():
             M[c] = A[c].values
         print(f"yeast loc inputs: assigned shares from {pt} (localisation preset {preset})")
     M.to_parquet(os.path.join(a.out, "model_shares.parquet"))
+    print("yeast loc inputs:", len(M), "ORFs")
+    refs(a, LZ, protein_split, code)
+
+
+def refs(a, LZ, protein_split, code):
     refs = {"SWAT_native": LZ.load_swat(), "SWAT_NOP1": LZ.load_swat("NOP1pr-GFP localization "),
             "hyperLOPIT": LZ.load_hyperlopit(), "CYCLoPs": LZ.load_cyclops_fit()}
     out = {k: {o: sorted(v) for o, v in r.items() if protein_split(o) == "test"} for k, r in refs.items()}
     json.dump(out, open(os.path.join(a.out, "refs_test.json"), "w"))
     json.dump(dict(classes=LZ.CLASSES, code=code), open(os.path.join(a.out, "classes.json"), "w"))
-    print("yeast loc inputs:", len(M), "ORFs;", {k: len(v) for k, v in out.items()})
+    print("yeast loc inputs: reference sets (test split)", {k: len(v) for k, v in out.items()})
     # C6 reference tables (copy_numbers.load, reading only): Das 2026 (independent) and Ho 2018 (not independent; the
     # legacy comparison set is restricted to proteins in all three)
     # origin: yeast validation/copy_numbers.py:load @ e3b7448 (reading of the two tables, unchanged)

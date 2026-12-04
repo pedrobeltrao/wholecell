@@ -3,8 +3,8 @@ species table, built by wholecell/library/unified.py and written PACKED into <bd
 
     library.npz / library.tsv.gz      every entry (PackedLib: concatenated arrays + offsets; per-entry scalars)
     pack_trees_adaptive.npz, pack_meta.npz   packing trees (core tree + blobs) in the pack_shapes layout
-    species_ledger.tsv                every species row: status (built | orient_failed | no_model | error), struct_src,
-                                      library entry id, class, notes
+    species_ledger.tsv                every species row: status (built | fallback | orient_failed | no_model | no_chains |
+                                      no_residues | error), struct_src, library entry id, class, notes
     library_meta.json                 inputs (md5), preset, counts, timing
 and <bdir>/library/library_manifest.tsv (species -> 'packed:<prefix>#<entry>' references; wholecell.library.access is the
 reader of the pack, pre-placed, validation and export stages).
@@ -22,7 +22,9 @@ Config:
                                        # pdb:<id>[/<assembly>] | curated:<id>; chain_map (pdb: 'A=P12345,B=P67890', the
                                        # assembly file's author chain ids; copies 'A-2' follow 'A'); orient (pdb only:
                                        # auto | none | ring_axis); keep_nucleic (pdb: chain ids of the species' own RNA)
-        afdb_tar: <frozen input>       # AFDB v6 proteome tar
+        afdb_tar: <frozen input>       # AFDB v6 proteome tar (monomers only; PDB assemblies are built from the deposited
+                                       # chains alone: no AF grafting, membrane entries by the ordinary orientation rule,
+                                       # unorientable -> orient_failed)
         afdb_tar_index: <json>         # accession -> (offset, size) of the F1 model (built once if missing)
         afdb_fragment_index: <json>    # accession -> fragment models (proteins > 2,700 residues; stitched; built once)
         features: <frozen input>       # UniProt REST table (wholecell.library.unified.load_features)
@@ -202,9 +204,8 @@ def _pdb(job):
         if p is None:
             return ident, None, dict(status="no_model", note=f"{pdb}-assembly{asm}.cif.gz not in the cache")
         m5 = _md5(p)                                      # shared append-only caches: the md5 of what was read is ledgered
-        af = U.af_chain_reader(_G["tar"], _G["idx"]) if _G.get("tar") and _G.get("idx") else None   # tm_graft
         e, info = U.build_pdb_assembly(p, pdb, chain_map, _G["feats"], _G["sifts"], P=_G["P"], ident=ident,
-                                       keep_nucleic=keep_nuc, orient=orient, af_model=af, match_copies=match_copies)
+                                       keep_nucleic=keep_nuc, orient=orient, match_copies=match_copies)
         if e is None:
             return ident, None, dict(status=info.get("status", "error"), note=json.dumps(info.get("orient", info))[:300], input_md5=m5)
         return ident, e, dict(status="built", note="", input_md5=m5)
@@ -242,12 +243,10 @@ def build_af_complexes(rows, dirs, feats, P=U.PRESET, nproc=16, lib=None, models
     return lib, run_jobs(_cplx, rows, nproc, lib, "AF complexes")
 
 
-def build_pdb(rows, pdb_dir, sifts_df, feats, P=U.PRESET, nproc=16, lib=None, tar=None, idx=None, pdb_dirs_extra=()):
-    """rows: [(entry id, pdb, assembly, {chain: acc}, match_copies, keep_nucleic, orient)]; tar / idx: AFDB monomers for TM grafting;
-    pdb_dirs_extra: further assembly-file folders searched after pdb_dir"""
+def build_pdb(rows, pdb_dir, sifts_df, feats, P=U.PRESET, nproc=16, lib=None, pdb_dirs_extra=()):
+    """rows: [(entry id, pdb, assembly, {chain: acc}, match_copies, keep_nucleic, orient)]; pdb_dirs_extra: further
+    assembly-file folders searched after pdb_dir"""
     _G.update(pdb_dir=pdb_dir, sifts=sifts_df, feats=feats, P=P, pdb_dirs_extra=list(pdb_dirs_extra))
-    if tar is not None:
-        _G.update(tar=tar, idx=idx)
     lib = lib if lib is not None else U.PackedLib()   # an empty PackedLib is falsy (__len__)
     return lib, run_jobs(_pdb, rows, nproc, lib, "PDB assemblies")
 
@@ -386,7 +385,7 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
         status.update(s2)
     if pdbs:
         dedup = {p[0]: p for p in pdbs}
-        _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib, tar=tar, idx=idx,
+        _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib,
                           pdb_dirs_extra=[_path(cfg, bdir, d) for d in uc.get("pdb_dirs_extra", [])])
         status.update(s3)
     for eid, v in curated:                              # transition: curated entries copied from an old library folder

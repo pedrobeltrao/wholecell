@@ -52,6 +52,7 @@ class _Packed:
         M = pd.read_csv(prefix + ".tsv.gz", sep="\t", keep_default_na=False, dtype=str)
         self.src = dict(zip(M["id"], M["src"]))
         self.memb = dict(zip(M["id"], M["membrane"]))
+        self.accs = dict(zip(M["id"], M["accs"])) if "accs" in M.columns else {}
         led = os.path.join(os.path.dirname(prefix), "species_ledger.tsv")
         self.entry_of = {}
         if os.path.exists(led):
@@ -131,6 +132,17 @@ def load(r):
         prefix, _, eid = r[len(PREFIX):].rpartition("#")
         return Entry(packed(prefix), eid)
     return np.load(r)
+
+
+def chain_accs(r):
+    """UniProt accession of every chain index of a packed entry (the entry table's `accs`, ';'-separated in chain
+    order; '' for nucleic-acid chains and for entries without chain accessions, e.g. curated copies); None for a
+    per-file reference (per-file npz entries carry no chain accessions)"""
+    if not is_packed(r):
+        return None
+    prefix, _, eid = r[len(PREFIX):].rpartition("#")
+    a = packed(prefix).accs.get(eid, "")
+    return np.array(a.split(";") if a else [], dtype=object)
 
 
 def manifest(bdir, npz_only=True):
