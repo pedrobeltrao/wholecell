@@ -270,6 +270,11 @@ class UnifiedState(IngredientState):
         and the unmeasured units are raised to it (raise_map: gene -> rule id).
         rated: unit ids that set the median (default: all; the yeast pre-ribosomes rate their assembly factors only);
         the other units are raised to it (rule median_rule) and never left out.
+        machine: a listed machine (always built; Pedro 2026-12-04, v8c): the rule runs on the remaining pool, a measured
+        unit used up by earlier assemblies counts as unmeasured (no vote, raised: untrusted_subunit:used_by_earlier), a
+        partly used one votes with what is left; the 4x test compares its inventory copies with this median; no leftover
+        cap. Other assemblies: the 4x test compares inventory copies with the inventory median and the leftover cap
+        applies (a used-up measured unit = not built).
         Returns dict(n, excluded=[unit ids left out], untrusted=[unit ids], raise_map, why) (n = 0 with why)"""
         ro = self.o["copies_rule"]
         avail = {u: _lsum(self.free.get(g, 0.0) for g in gs) / s for u, s, gs in units}
@@ -277,8 +282,16 @@ class UnifiedState(IngredientState):
         rated = set(gen) if rated is None else set(rated)
         trusted = [u for u, s, gs in units if u in rated and any(self.trusted.get(g, False) for g in gs)]
         untrusted = [u for u, s, gs in units if not any(self.trusted.get(g, False) for g in gs)]
+        stoich = {u: s for u, s, gs in units}
+        inv0 = getattr(self, "inv0", None) or self.free
+        avail0 = {u: _lsum(inv0.get(g, 0.0) for g in gen[u]) / stoich[u] for u in gen}
+        used = []
+        if machine:     # listed machines (Pedro 2026-12-04, v8c): a measured unit used up by earlier assemblies counts as
+            used = [u for u in trusted if avail[u] < 1.0 <= avail0[u]]     # unmeasured here: no vote, raised
+            trusted = [u for u in trusted if u not in used]
+            untrusted = untrusted + used
         out = dict(label=label, n=0.0, excluded=[], untrusted=untrusted, why="", median_trusted=None, raise_map={},
-                   raised_trusted=[], limited_by=None)
+                   raised_trusted=[], limited_by=None, used_by_earlier=used)
         nexp = [u for u, s, gs in units if not any(self.expressed.get(g, False) for g in gs)]
         need = min(2, len(units))                       # a heteromeric assembly needs two measured subunit types
         if nexp:
@@ -292,15 +305,12 @@ class UnifiedState(IngredientState):
         req = set(ro.get("required_subunits") or ())     # obligate subunits: raised to the median, never left out
         # the 4x test is a test of the MEASUREMENT (Pedro 2026-12-04, v8): it reads the inventory copies, not the pool
         # left by earlier assemblies; copies come from the remaining pool
-        inv0 = getattr(self, "inv0", None) or self.free
-        stoich = {u: s for u, s, gs in units}
-        avail0 = {u: _lsum(inv0.get(g, 0.0) for g in gen[u]) / stoich[u] for u in gen}
         if len(trusted) < int(ro["outlier_min_measured"]):   # 1-2 measured types: the limiting one, nothing left out
-            med = float(min((avail0 if machine else avail)[u] for u in trusted))
+            med = float(min(avail[u] for u in trusted))
             low = lambda u: False
         else:                                            # >= 3: the median; a measured unit > outlier_ratio below is left out
-            med = float(np.median([(avail0 if machine else avail)[u] for u in trusted]))
-            med0 = float(np.median([avail0[u] for u in trusted]))
+            med = float(np.median([avail[u] for u in trusted]))
+            med0 = med if machine else float(np.median([avail0[u] for u in trusted]))   # machines: vs the pool median
             low = lambda u: avail0[u] * float(ro["outlier_ratio"]) < med0
         out["median_trusted"] = med
         out["excluded"] = [u for u in trusted if low(u) and not req.intersection(gen[u])]
@@ -314,9 +324,8 @@ class UnifiedState(IngredientState):
         # raise its MEASUREMENT allows (up to the copies, minus what earlier assemblies already raised for it); a unit
         # untouched so far is never limiting (as before), one used up by earlier assemblies limits (0 copies: not built)
         rg = getattr(self, "raised_g", {})
-        if machine:                     # listed machines (Pedro 2026-12-04, v8b): always built; copies from the inventory
-            out["avail0"] = avail0      # median rule; a measured subunit short because earlier assemblies used it is raised
-            caps = {}                   # (pdb_machine: rule machine_shared_subunit)
+        if machine:                     # listed machines are always built: no leftover cap (used-up units are raised above)
+            caps = {}
         else:
             caps = {u: avail[u] + max(0.0, med - avail0[u] - _lsum(rg.get(g, 0.0) for g in gen[u]) / stoich[u])
                     for u in keep if u in rated and u not in untrusted}
@@ -333,7 +342,7 @@ class UnifiedState(IngredientState):
             if record:
                 self.rule_rows.append(_rule_row(self.step, out, avail))
             return out
-        out["raise_map"] = {g: ("untrusted_subunit" if u in untrusted else
+        out["raise_map"] = {g: ("untrusted_subunit:used_by_earlier" if u in used else "untrusted_subunit" if u in untrusted else
                                 "median_rule" if u not in rated else
                                 "required_subunit" if req.intersection(gen[u]) and low(u) else "median_rule")
                             for u in keep for g in gen[u]}
@@ -935,23 +944,8 @@ def pdb_machine(st, mid, pid, copies, comp_weights=None, membrane="", rated=None
             note += f"; left out (> {st.o['copies_rule']['outlier_ratio']}x below): {excl}"
             U = [u for u in U if u[0] not in excl]
             sp = species_without(sp, [g for g, f in chain_unit.items() if f in excl])
-        # listed machines are always built (Pedro 2026-12-04, v8b): the part of a measured subunit's shortfall that earlier
-        # assemblies caused (beyond its own measurement shortfall) is raised, rule machine_shared_subunit
-        shared_pg = 0.0
-        for f, sk, gs in U:
-            if f in r["untrusted"]:
-                continue
-            need = n * sk
-            short = need - _lsum(st.free.get(g, 0.0) for g in gs)
-            extra = short - max(0.0, need - _lsum(st.inv0.get(g, 0.0) for g in gs))
-            if extra > 1e-9:
-                inv = _lsum(st.inv0.get(g, 0.0) for g in gs)
-                for g in gs:
-                    d = extra * (st.inv0.get(g, 0.0) / inv if inv > 0 else 1.0 / len(gs))
-                    st.raise_(g, d, "machine_shared_subunit", f"{mid}: listed machine, subunit used by earlier assemblies", mid)
-                    shared_pg += pg(d, st.mass.get(g, 0.0))
-        if shared_pg > 0:
-            note += f"; shared subunits raised {shared_pg:.4f} pg"
+        if r.get("used_by_earlier"):
+            note += f"; used up by earlier assemblies, raised as unmeasured: {r['used_by_earlier']}"
     sub = _split_family(st, U, n)
     tm = any(st.ntm.get(g, 0) > 0 for g in sub)
     b = st.o["complex_portal"]["structure"].get("builder")

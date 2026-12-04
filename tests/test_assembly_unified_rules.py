@@ -244,19 +244,21 @@ def test_4_machine_from_pdb_list():
     assert a["mass_da"] == 2e4 + 3e4 + 3e4 + 3000 * U.NT_MASS_DA
 
 
-def test_4b_listed_machine_shared_subunit():
-    # rev. v8b (Pedro 2026-12-04): a listed machine is always built; its copies = the median rule on the inventory copies;
-    # a measured subunit used up by an earlier assembly (Pol II took all POLR2E) is raised (machine_shared_subunit)
+def test_4b_listed_machine_used_up_subunit():
+    # rev. v8c (Pedro 2026-12-04): a listed machine is always built. Its copy rule runs on the remaining pool; a measured
+    # subunit used up by earlier assemblies (Pol II took all POLR2E) counts as unmeasured: no vote, raised; a partly used
+    # one votes with what is left; the 4x test compares inventory copies with this median
     st = _state({"A": (2e4, True, True, 5e4, "PA"), "B": (1.7e4, True, True, 5e4, "PB"), "C": (1.5e4, True, True, 5e4, "PC"),
-                 "E": (5.5e4, True, True, 2.5e4, "PE")})
-    st.free["E"] = 0.0                                  # used up by an earlier machine
-    _entry(st, "7pol", [_chain("A", "PA"), _chain("B", "PB"), _chain("C", "PC"), _chain("E", "PE")], title="POL I")
+                 "E": (5.5e4, True, True, 2.5e4, "PE"), "H": (1.3e5, True, True, 2e4, "PH"), "O": (2e3, True, True, 5e4, "PO")})
+    st.free.update(E=0.0, H=8e4)                        # E used up, H partly used by an earlier machine
+    _entry(st, "7pol", [_chain(x, "P" + x) for x in "ABCEHO"], title="POL I")
     a, out = U.pdb_machine(st, "POL1", "7pol", "copies_rule")
-    assert a is not None and a["copies"] == 18500.0 and "E" in a["sub"], out    # median(20k, 17k, 15k, 55k) on the inventory
-    sh = [x for x in st.ledger if x["kind"] == "raise" and x["rule_id"] == "machine_shared_subunit"]
-    assert len(sh) == 1 and sh[0]["gene"] == "E" and abs(sh[0]["delta_copies"] - 18500.0) < 1e-6
-    assert any(x["rule_id"] == "median_rule" and x["gene"] == "C" for x in st.ledger if x["kind"] == "raise")
-    # a Complex Portal-style assembly (copies_rule without machine) keeps the strict leftover rule
+    assert a is not None and a["copies"] == 17000.0, out      # median(A 20k, B 17k, C 15k, H 80k left, O 2k) = 17k; E no vote
+    assert "O" not in a["sub"] and "E" in a["sub"]                 # O: inventory 2k > 4x below 17k -> left out
+    rz = {x["gene"]: x["rule_id"] for x in st.ledger if x["kind"] == "raise"}
+    assert rz == {"E": "untrusted_subunit:used_by_earlier", "C": "median_rule"}, rz
+    assert st.free["E"] == 0.0 and abs(st.free["H"] - 6.3e4) < 1e-6
+    # Complex Portal-style assemblies keep the strict leftover rule
     s2 = _state({"A": (2e4, True, True, 5e4, "PA"), "B": (1.7e4, True, True, 5e4, "PB"), "C": (1.5e4, True, True, 5e4, "PC"),
                  "E": (5.5e4, True, True, 2.5e4, "PE")})
     s2.free["E"] = 0.0
