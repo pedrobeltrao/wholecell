@@ -114,6 +114,8 @@ class UnifiedState(IngredientState):
         if g not in self.free:
             raise KeyError(f"raise of unknown gene {g}")
         self.free[g] += n
+        self.raised_g = getattr(self, "raised_g", {})
+        self.raised_g[g] = self.raised_g.get(g, 0.0) + n
         self._row(g, "raise", n, rule, reason, assembly)
 
     def drop(self, g, n, rule, reason):
@@ -276,7 +278,7 @@ class UnifiedState(IngredientState):
         trusted = [u for u, s, gs in units if u in rated and any(self.trusted.get(g, False) for g in gs)]
         untrusted = [u for u, s, gs in units if not any(self.trusted.get(g, False) for g in gs)]
         out = dict(label=label, n=0.0, excluded=[], untrusted=untrusted, why="", median_trusted=None, raise_map={},
-                   raised_trusted=[])
+                   raised_trusted=[], limited_by=None)
         nexp = [u for u, s, gs in units if not any(self.expressed.get(g, False) for g in gs)]
         need = min(2, len(units))                       # a heteromeric assembly needs two measured subunit types
         if nexp:
@@ -288,12 +290,18 @@ class UnifiedState(IngredientState):
                 self.rule_rows.append(_rule_row(self.step, out, avail))
             return out
         req = set(ro.get("required_subunits") or ())     # obligate subunits: raised to the median, never left out
+        # the 4x test is a test of the MEASUREMENT (Pedro 2026-12-04, v8): it reads the inventory copies, not the pool
+        # left by earlier assemblies; copies come from the remaining pool
+        inv0 = getattr(self, "inv0", None) or self.free
+        stoich = {u: s for u, s, gs in units}
+        avail0 = {u: _lsum(inv0.get(g, 0.0) for g in gen[u]) / stoich[u] for u in gen}
         if len(trusted) < int(ro["outlier_min_measured"]):   # 1-2 measured types: the limiting one, nothing left out
             med = float(min(avail[u] for u in trusted))
             low = lambda u: False
         else:                                            # >= 3: the median; a measured unit > outlier_ratio below is left out
             med = float(np.median([avail[u] for u in trusted]))
-            low = lambda u: avail[u] * float(ro["outlier_ratio"]) < med
+            med0 = float(np.median([avail0[u] for u in trusted]))
+            low = lambda u: avail0[u] * float(ro["outlier_ratio"]) < med0
         out["median_trusted"] = med
         out["excluded"] = [u for u in trusted if low(u) and not req.intersection(gen[u])]
         keep = [u for u, _, _ in units if u not in out["excluded"]]
@@ -302,8 +310,25 @@ class UnifiedState(IngredientState):
             if record:
                 self.rule_rows.append(_rule_row(self.step, out, avail))
             return out
+        # leftovers make an assembly smaller, never incomplete: a kept measured unit supplies its free copies plus the
+        # raise its MEASUREMENT allows (up to the copies, minus what earlier assemblies already raised for it); a unit
+        # untouched so far is never limiting (as before), one used up by earlier assemblies limits (0 copies: not built)
+        rg = getattr(self, "raised_g", {})
+        caps = {u: avail[u] + max(0.0, med - avail0[u] - _lsum(rg.get(g, 0.0) for g in gen[u]) / stoich[u])
+                for u in keep if u in rated and u not in untrusted}
+        lim = min(sorted(caps), key=lambda u: caps[u]) if caps else None
+        if lim is not None and caps[lim] < med * (1 - 1e-12):
+            med = float(caps[lim])
+            out["limited_by"] = lim
+            if med < 1.0:
+                out["why"] = f"subunit {lim} used up by earlier assemblies"
         out["n"] = med
         out["raised_trusted"] = [u for u in keep if u not in untrusted and avail[u] < med]
+        if out.get("limited_by") and out["n"] < 1.0:
+            out["n"] = 0.0
+            if record:
+                self.rule_rows.append(_rule_row(self.step, out, avail))
+            return out
         out["raise_map"] = {g: ("untrusted_subunit" if u in untrusted else
                                 "median_rule" if u not in rated else
                                 "required_subunit" if req.intersection(gen[u]) and low(u) else "median_rule")
@@ -322,7 +347,7 @@ def _rule_row(step, r, avail):
     return dict(step=step, assembly=r["label"], copies=r["n"], median_trusted=r["median_trusted"],
                 raised_trusted=";".join(map(str, r.get("raised_trusted") or [])),
                 excluded_outliers=";".join(map(str, r["excluded"])), untrusted_raised=";".join(map(str, r["untrusted"])),
-                why=r["why"], outlier_detail=json.dumps({str(u): round(avail[u], 1) for u in r["excluded"]}))
+                why=r["why"], limited_by=r.get("limited_by") or "", outlier_detail=json.dumps({str(u): round(avail[u], 1) for u in r["excluded"]}))
 
 
 def _w(x):
@@ -543,17 +568,55 @@ def pdb_chain_table(st, pid):
         ent = s.get_entity_of(pol)
         base = ch.name.split("-")[0]
         acc = cmap.get(pid, {}).get(base, "") if kind == "protein" else ""
+        rn = None
         if ch.name in bmap:
             xyz, n = bmap[ch.name].xyz.mean(0), len(bmap[ch.name].xyz)
+            rn = np.unique(bmap[ch.name].resnum).astype(np.int32)
         else:
             at = [(a.pos.x / 10, a.pos.y / 10, a.pos.z / 10) for r in pol for a in r if a.name in ("CA", "P", "C4'")]
             xyz = np.mean(at, axis=0) if at else np.zeros(3)
             n = sum(1 for r in pol if r.find_atom("P", "*") or r.find_atom("C4'", "*")) if kind in ("rna", "dna") else 0
         ntot += len(pol)
-        rows.append(dict(chain=ch.name, kind=kind, acc=acc, n_res=int(n), poly_len=len(pol),
+        rows.append(dict(chain=ch.name, kind=kind, acc=acc, n_res=int(n), poly_len=len(pol), resnum=rn,
                          desc=desc.get(ent.name, "") if ent is not None else "", xyz=np.asarray(xyz, float)))
     cache[pid] = dict(pid=pid, title=title, n_res=ntot, chains=rows)
     return cache[pid]
+
+
+def tm_segments(st):
+    """UniProt accession -> TRANSMEM segments [(begin, end)] (inputs.uniprot_features, column Transmembrane)"""
+    if getattr(st, "_tmseg", None) is None:
+        st._tmseg = {}
+        if st.inputs.get("uniprot_features"):
+            U = pd.read_csv(st.frozen("uniprot_features"), sep="\t", usecols=["Entry", "Transmembrane"], dtype=str,
+                            keep_default_na=False)
+            for a, t in zip(U.Entry, U.Transmembrane):
+                seg = [(int(x), int(y)) for x, y in re.findall(r"TRANSMEM (\d+)\.\.(\d+)", t)]
+                if seg:
+                    st._tmseg[a] = seg
+    return st._tmseg
+
+
+def tm_coverage(st, chains_by_gene, table):
+    """share of the TRANSMEM residues of the assembly's TM proteins (per protein type, UniProt features) that are
+    resolved in the kept chains of the entry (union over a protein's chains); None without TM proteins"""
+    seg = tm_segments(st)
+    rn = {c["chain"]: c.get("resnum") for c in table["chains"]}
+    tot = got = 0
+    for g, chs in chains_by_gene.items():
+        sg = seg.get(st.acc.get(g))
+        if not sg:
+            continue
+        tmres = set()
+        for a, b in sg:
+            tmres.update(range(a, b + 1))
+        have = set()
+        for c in chs:
+            if rn.get(c) is not None:
+                have.update(int(x) for x in rn[c])
+        tot += len(tmres)
+        got += len(tmres & have)
+    return (got / tot) if tot else None
 
 
 def pdb_species(st, pid, sub=None, divide=False, rna=None):
@@ -614,7 +677,8 @@ def pdb_species(st, pid, sub=None, divide=False, rna=None):
     tot = _lsum(mass[g] for g in by) or 1.0
     res_cov = _lsum(mass[g] * min(1.0, max(c["n_res"] for c in v) / (mass[g] / 110.0)) for g, v in by.items()) / tot \
         if by else 0.0
-    return dict(pid=T["pid"], struct_id=f"{T['pid']}/1", title=T["title"], stoich=stoich,
+    chains_by_gene = {g: [c["chain"] for c in v] for g, v in by.items()}
+    return dict(pid=T["pid"], struct_id=f"{T['pid']}/1", title=T["title"], stoich=stoich, tm_cov=tm_coverage(st, chains_by_gene, T),
                 chains={g: [c["chain"] for c in v] for g, v in by.items()},
                 chain_map={c["chain"]: c["acc"] for v in by.values() for c in v},
                 keep_nucleic=[r["chain"] for r in rna], n_nt=int(sum(r["n_res"] for r in rna)), dropped=dropped,
@@ -686,8 +750,10 @@ def best_assembly(st, sub, so, log, diag=None, all_passing=False, rna_name=False
             continue
         present = _lsum(mass[g] * sub[g] for g in b["stoich"]) / tot
         if diag is not None:
-            diag["checked"].append((pid, round(present, 2), round(b["res_cov"], 2), b["n_res"]))
-        if present >= so["min_coverage"] and b["res_cov"] >= so["min_residue_coverage"] and b["n_res"] < so["max_residues"]:
+            diag["checked"].append((pid, round(present, 2), round(b["res_cov"], 2), b["n_res"],
+                                    None if b["tm_cov"] is None else round(b["tm_cov"], 2)))
+        tm_ok = b["tm_cov"] is None or b["tm_cov"] >= so["min_tm_coverage"]   # Pedro 2026-12-04 (v8): TM residues resolved
+        if present >= so["min_coverage"] and b["res_cov"] >= so["min_residue_coverage"] and b["n_res"] < so["max_residues"] and tm_ok:
             b.update(res=res, coverage=b["res_cov"], mass_coverage=present)
             if not all_passing:
                 return b
@@ -695,7 +761,8 @@ def best_assembly(st, sub, so, log, diag=None, all_passing=False, rna_name=False
     return passing if all_passing else None
 # ------------------------------------------------------------------------------------------------ AFDB tables
 def af_table(st, key, kind):
-    """AFDB dimer table normalised: acc_a, acc_b, model, iptm, ipsae, pdockq2, local (model file present)"""
+    """AFDB dimer table normalised: acc_a, acc_b, model, iptm, ipsae, pdockq2, local (model listed in a manifest of
+    params.afdb_model_inputs)"""
     T = pd.read_csv(st.frozen(key), sep="\t" if st.frozen(key).endswith((".tsv", ".tsv.gz")) else ",")
     c = T.columns
     a = "uniprot_ac_1" if "uniprot_ac_1" in c else ("uniprotAccession_1" if "uniprotAccession_1" in c else "uniprotAccession")
@@ -712,22 +779,34 @@ def af_table(st, key, kind):
         pdq = T[["pDockQ2_AB", "pDockQ2_BA"]].max(axis=1)
     out = pd.DataFrame(dict(acc_a=T[a], acc_b=T[b], model=T.modelEntityId, iptm=T.ipTM.astype(float),
                             ipsae=ips.astype(float), pdockq2=pdq.astype(float)))
-    md = st.inputs.get(f"{key}_models")
-    if md:
-        d = st.frozen(f"{key}_models")
-        have = {f.split(".")[0] for f in os.listdir(d)}
-        if st.inputs.get("afdb_models_extra"):          # models fetched later (the AFDB entries a new selection needs)
-            have |= {f.split(".")[0] for f in os.listdir(st.frozen("afdb_models_extra"))}
-        out["local"] = out.model.isin(have)
-    else:
-        out["local"] = np.nan
+    out["local"] = out.model.isin(af_models_available(st))
     return out
+
+
+def af_models_available(st):
+    """AFDB complex model ids the build can read: the files listed in the md5 manifests of the frozen inputs
+    params.afdb_model_inputs (the same inputs as the library's afdb_complex_dirs; a file in the folder but not in a
+    manifest is not available, as in the library)"""
+    if getattr(st, "_af_have", None) is None:
+        from ...library.stage import read_manifest
+        names = st.params.get("afdb_model_inputs") or []
+        if not names:
+            raise KeyError("inventory.params.assembly_unified.afdb_model_inputs (frozen inputs with md5 manifests) is required")
+        fi = st.ctx.cfg.get("frozen_inputs") or {}
+        have = set()
+        for n in names:
+            man = (fi.get(n) or {}).get("manifest")
+            if not man:
+                raise ValueError(f"afdb_model_inputs {n}: not a frozen input with a manifest")
+            have |= {r["file"].split(".")[0] for r in read_manifest(man)}
+        st._af_have = have
+    return st._af_have
 
 
 def af_passes(st, r, annotated=False):
     """AFDB quality gate (one for both cells): AFDB flag (max ipSAE >= ipsae_min and max pDockQ2 >= pdockq2_min) and
     ipTM >= iptm_min; an annotated dimer (PDB / UniProt state 2) only needs ipTM >= iptm_min. A pair whose model file is
-    not available (af_table `local` False: inputs.<table>_models + afdb_models_extra) does not pass."""
+    not available (af_table `local` False: not in the manifests of params.afdb_model_inputs) does not pass."""
     q = st.o["af_quality"]
     if getattr(r, "local", np.nan) is False or (isinstance(getattr(r, "local", None), (bool, np.bool_)) and not r.local):
         return False                                    # no model file (AFDB 404): the pair cannot be built
@@ -867,7 +946,8 @@ def pdb_machine(st, mid, pid, copies, comp_weights=None, membrane="", rated=None
              **_struct_fields(sp))
     a = st.add(a, raise_ok={g: raise_rule.get(g, "untrusted_subunit") for g in sub}, raise_reason=f"{mid}: {note}")
     return a, f"added: {n:,.0f} copies ({note}); {len(U)} subunit types, {len(sp['chain_map'])} chains, " \
-              f"{len(sp['keep_nucleic'])} RNA chains, {len(sp['dropped'])} chains not built"
+              f"{len(sp['keep_nucleic'])} RNA chains, {len(sp['dropped'])} chains not built" + \
+              ("" if sp.get("tm_cov") is None else f"; TM residues resolved {sp['tm_cov']:.2f}")
 
 
 def _machines(st, geometry):
@@ -1002,7 +1082,10 @@ def complex_portal(st):
                 rec["pdb_diag"] = json.dumps(d)
                 why = ("no AFDB pair / PDB entry >= mass coverage" if not d.get("n_mass_ok") else
                        "no PDB entry passes the SIFTS residue-coverage pre-filter" if not d.get("n_residue_prefilter_ok") else
-                       "PDB entries fail the residue coverage / size check" if any(len(x) == 4 for x in d.get("checked", [])) else
+                       "PDB entries fail the TM-residue coverage" if any(len(x) == 5 and x[4] is not None and x[4] < so["min_tm_coverage"]
+                                                                          and x[1] >= so["min_coverage"] and x[2] >= so["min_residue_coverage"]
+                                                                          for x in d.get("checked", [])) else
+                       "PDB entries fail the residue coverage / size check" if any(len(x) == 5 for x in d.get("checked", [])) else
                        "PDB entries not local")
                 rec["outcome"] = f"no structure ({why})"; tried.append(rec); continue
             sp = b
@@ -1118,14 +1201,23 @@ def homo_entry(st, pid, acc, min_res):
     return own, mixed
 
 
+def homo_tm_ok(st, pid, acc, own):
+    """the TM-residue rule (min_tm_coverage) for a homo-oligomer entry: own chains resolve >= half the TRANSMEM residues"""
+    g = st.gene_of.get(acc)
+    T = pdb_chain_table(st, pid)
+    c = tm_coverage(st, {g: own}, T) if (g and T is not None) else None
+    return c is None or c >= st.o["complex_portal"]["structure"]["min_tm_coverage"]
+
+
 def _ho_one(job):
     pid, acc = job
     st, min_res = _HO
     try:
         own, mixed = homo_entry(st, pid, acc, min_res)
+        tm = homo_tm_ok(st, pid, acc, own) if own else True
     except Exception:                                        # noqa: BLE001  (unreadable file: no evidence)
-        own, mixed = None, None
-    return pid, acc, own, mixed
+        own, mixed, tm = None, None, True
+    return pid, acc, own, mixed, tm
 
 
 def _pdb_consensus_states(st, genes):
@@ -1155,16 +1247,16 @@ def _pdb_consensus_states(st, genes):
     by_acc = {a: v[:int(h["max_entries"])] for a, v in by_acc.items()}
     jobs = sorted({(p, st.acc[g]) for g in genes if st.acc.get(g) in by_acc for p in by_acc[st.acc[g]]})
     _HO = (st, int(h["min_chain_residues"]))
-    res = {}
+    res, tmok = {}, {}
     nw = int(st.params.get("workers", 1))
     if nw > 1:
         with mp.get_context("fork").Pool(nw) as pool:
-            for pid, acc, own, mixed in pool.imap_unordered(_ho_one, jobs, chunksize=20):
-                res[pid] = (own, mixed)
+            for pid, acc, own, mixed, tm in pool.imap_unordered(_ho_one, jobs, chunksize=20):
+                res[pid] = (own, mixed); tmok[pid] = tm
     else:
         for j in jobs:
-            pid, acc, own, mixed = _ho_one(j)
-            res[pid] = (own, mixed)
+            pid, acc, own, mixed, tm = _ho_one(j)
+            res[pid] = (own, mixed); tmok[pid] = tm
     _HO = None
     R = pdb_index(st)
     out = {}
@@ -1183,7 +1275,10 @@ def _pdb_consensus_states(st, genes):
             continue
         if state > h["large_state"] and support < h["large_state_min_support"]:
             continue
-        cands = [p for p in ok if len(res[p][0]) == state]
+        cands = [p for p in ok if len(res[p][0]) == state and tmok.get(p, True)]   # v8: TM residues resolved
+        if not cands:
+            st.homo_tm_rejected = getattr(st, "homo_tm_rejected", 0) + 1
+            continue
         pid = min(cands, key=lambda p: (R.res.get(p) or 99.0, p))
         out[g] = (state, pid, f"{support}/{len(counts)}", res[pid][0])
     return out
@@ -1225,7 +1320,7 @@ def homo_oligomers(st):
         if d is not None and ag is not None and ag[0] != "agree":
             if ag[0] == "disagree" and state is None:  # the PDB entry of the comparison, under the same own-chain rule
                 own2, mixed2 = homo_entry(st, ag[1], acc, min_res)
-                if own2 is not None and not mixed2 and len(own2) >= 2:
+                if own2 is not None and not mixed2 and len(own2) >= 2 and homo_tm_ok(st, str(ag[1]).lower(), acc, own2):
                     state, pid, why, own = len(own2), str(ag[1]).lower(), "AF/PDB interfaces disagree: PDB entry", own2
             d = None                                   # B2: the AF homodimer is not used (disagree / no PDB contact)
         src, n_ch = None, None
@@ -1286,7 +1381,8 @@ def homo_oligomers(st):
     st.write_csv(T, "oligomers.csv")
     if getattr(st, "homo_evidence", None):
         st.write_tsv(pd.DataFrame(st.homo_evidence), "oligomer_evidence.tsv")
-    log("homo-oligomers: " + str(T.decision.str.replace(r"\(.*", "", regex=True).value_counts().to_dict()))
+    log("homo-oligomers: " + str(T.decision.str.replace(r"\(.*", "", regex=True).value_counts().to_dict()) +
+        f"; PDB state without an entry resolving >= half of the TM residues: {getattr(st, 'homo_tm_rejected', 0)}")
 
 
 # ------------------------------------------------------------------------------------------------ heterodimers
@@ -1379,6 +1475,8 @@ def heterodimers(st):
             sp = pdb_species(st, ag[1], {ga: 1, gb: 1}, divide=True, rna=rna_rule(False))     # B2: AF and PDB disagree -> the PDB entry
             if sp is None or sp["stoich"] != {ga: 1.0, gb: 1.0}:
                 why = "PDB entry (AF interface disagrees) is not a 1:1 pair of the two proteins"
+            elif sp["tm_cov"] is not None and sp["tm_cov"] < st.o["complex_portal"]["structure"]["min_tm_coverage"]:
+                why = "PDB entry (AF interface disagrees) resolves < half of the TM residues"
         elif why is None and ag is not None and ag[0] == "no_contact":
             why = "no contact between the partners in the PDB assembly"
         rows.append(dict(model=r.model, a=ga, b=gb, acc_a=a, acc_b=b, ipTM=r.iptm, ipSAE=r.ipsae, pDockQ2=r.pdockq2,

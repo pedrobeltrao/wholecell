@@ -259,8 +259,7 @@ def _check_unified_steps(o, steps, name):
 NEEDS_UNIFIED = (["protein_table", "copies_table", "complex_portal", "afdb_heterodimers", "afdb_homodimers", "sifts",
                   "pdb_assemblies", "pdb_resolution"],
                  ["uniprot_features", "uniprot_full", "uniprot_reviewed", "string_links", "proteome_fasta", "af_pdb_interface",
-                  "pdb_assemblies_extra", "afdb_models_extra", "afdb_heterodimers_models", "afdb_homodimers_models",
-                  "encoded_in"],
+                  "pdb_assemblies_extra", "encoded_in"],
                  ["machines", "paralog_families", "histone_classes", "homo_oligomer_exclude_regex",
                   "apex_check_exclude", "nucleosome_count_json", "preribosomes"])
 

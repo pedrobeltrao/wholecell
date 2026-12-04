@@ -33,7 +33,7 @@ METHODS = ("_row", "raise_", "drop", "reserve", "add", "copies_rule", "mass_weig
 def _state(genes, o=None):
     """genes: {gene: (free, measured, expressed, mass_da, acc, comp)}"""
     o = o or AS.options({"preset": "unified_v1"})
-    st = types.SimpleNamespace(o=o, step="t", rule_rows=[], ledger=[], asm={}, data={}, ntm={}, signal={},
+    st = types.SimpleNamespace(o=o, step="t", rule_rows=[], ledger=[], asm={}, data={}, ntm={}, signal={}, inputs={}, params={},
                                ctx=types.SimpleNamespace(say=lambda *a: None))
     st.free = {g: float(v[0]) for g, v in genes.items()}
     st.trusted = {g: bool(v[1]) for g, v in genes.items()}
@@ -117,12 +117,27 @@ def test_2f_remaining_pool_no_skip_rule():
                 struct_src="pdb", comp_weights={"cytosol": 1.0}), raise_ok=r["raise_map"])
     r2 = st.copies_rule([(g, 1.0, [g]) for g in ("CAPZA1", "CAPZB")], "capz")                 # pair: the smaller leftover
     assert abs(r2["n"] - (1.4e6 - 8e4)) < 1e-6 and r2["excluded"] == []
-    # a measured subunit exhausted by earlier complexes limits a pair (not built) and is left out with >= 3 measured types
+    # rev. v8 (Pedro 2026-12-04): leftovers make an assembly smaller, never incomplete. The 4x test reads the inventory
+    # copies: a used-up measured subunit is not "left out" (SCF-FBH1 without CUL1 in v7); the assembly is not built
     st.free["CAPZB"] = 0.0
     assert st.copies_rule([(g, 1.0, [g]) for g in ("CAPZA1", "CAPZB")], "capz2")["n"] == 0.0
     st.free.update(DCTN1=7e4, DCTN2=8e4)
     r3 = st.copies_rule([(g, 1.0, [g]) for g in ("DCTN1", "DCTN2", "CAPZB")], "dyn2")
-    assert r3["excluded"] == ["CAPZB"] and r3["n"] == 7e4
+    assert r3["excluded"] == [] and r3["n"] == 0.0 and r3["limited_by"] == "CAPZB" and "used up" in r3["why"]
+    # partly used: the copies drop to what is left (plus the measurement's own raise allowance), no raise beyond it
+    st.free["CAPZB"] = 3e4
+    r4 = st.copies_rule([(g, 1.0, [g]) for g in ("DCTN1", "DCTN2", "CAPZB")], "dyn3")
+    assert r4["n"] == 3e4 and r4["excluded"] == []
+    # a measurement outlier (inventory 4x below the median) is still left out, also on a used pool
+    s2 = _state({"A": (1e5, True, True, 5e4, "PA"), "B": (1e5, True, True, 5e4, "PB"), "C": (1e5, True, True, 5e4, "PC"),
+                 "O": (1e3, True, True, 5e4, "PO")})
+    s2.free["A"] = 6e4
+    r5 = s2.copies_rule([(g, 1.0, [g]) for g in "ABCO"], "o")
+    assert r5["excluded"] == ["O"] and r5["n"] == 6e4 and r5["limited_by"] == "A"
+    # an untouched pool behaves as before (median, measured units below it raised)
+    s3 = _state({"A": (1000, True, True, 5e4, "PA"), "B": (900, True, True, 5e4, "PB"), "C": (800, True, True, 5e4, "PC")})
+    r6 = s3.copies_rule([(g, 1.0, [g]) for g in "ABC"], "fresh")
+    assert r6["n"] == 900.0 and r6["limited_by"] is None and r6["raise_map"]["C"] == "median_rule"
     import inspect
     assert "overlaps an earlier assembly" not in inspect.getsource(U.complex_portal)
 
@@ -187,6 +202,27 @@ def test_3_stoichiometry_gcd_and_homo_chains():
     assert U.homo_entry(st, "2hom", "PA", 30) == (["A", "B"], False)
     own, mixed = U.homo_entry(st, "3fab", "PA", 30)
     assert own == ["A"] and mixed is True
+
+
+def test_3b_tm_residue_coverage_selects_entry():
+    # rev. v8 (Pedro 2026-12-04): an entry with TM proteins is used only if >= 50% of their TRANSMEM residues are resolved;
+    # otherwise the next candidate, as the mass-coverage rule (here the best-resolution entry resolves only the soluble part)
+    st = _state({"T": (1000, True, True, 5e4, "PT"), "S": (1000, True, True, 5e4, "PS")})
+    st.params, st.inputs = {}, {}
+    st._tmseg = {"PT": [(101, 120), (201, 220)]}                        # 40 TM residues
+    sol = np.arange(1, 100)                                             # soluble part only
+    _entry(st, "1sol", [dict(_chain("A", "PT", n_res=99), resnum=sol), dict(_chain("B", "PS", n_res=400), resnum=np.arange(1, 401))])
+    _entry(st, "2mem", [dict(_chain("A", "PT", n_res=300), resnum=np.arange(1, 301)),
+                        dict(_chain("B", "PS", n_res=400), resnum=np.arange(1, 401))])
+    st._rcsb = types.SimpleNamespace(entries_with=lambda a: ["1sol", "2mem"],
+                                     entry_info=lambda ids: {i: dict(uniprot=["PT", "PS"], res={"1sol": 1.5, "2mem": 3.0}[i]) for i in ids})
+    st._seg, st._cmap, st._spans = {}, {}, {}
+    so = dict(st.o["complex_portal"]["structure"], min_residue_coverage=0.0)
+    assert U.pdb_species(st, "1sol", {"T": 1, "S": 1})["tm_cov"] == 0.0
+    b = U.best_assembly(st, {"T": 1, "S": 1}, so, lambda *a: None, diag={})
+    assert b["pid"] == "2mem" and b["tm_cov"] == 1.0
+    st._tmseg = {}                                                      # no TM proteins: the rule does not apply
+    assert U.best_assembly(st, {"T": 1, "S": 1}, so, lambda *a: None)["pid"] == "1sol"
 
 
 def test_4_machine_from_pdb_list():

@@ -54,6 +54,8 @@ complex_portal:                  # no skip rule (Pedro 2026-12-03 v7): in copies
     min_coverage: 0.5            # Pedro 2026-12-03: best entry covering >= 50% of the complex mass; the covered subunits
                                  # are the complex, the uncovered ones stay free for the later steps
     min_residue_coverage: 0.6    # of the covered subunits (built residues / protein length)
+    min_tm_coverage: 0.5         # Pedro 2026-12-04 (v8): an entry with TM proteins needs >= 50% of their UniProt TRANSMEM residues
+                                 # resolved (built chains); else the next candidate, as the mass rule (no TM grafting)
     max_residues: 60000
     verify_top: 4
 
