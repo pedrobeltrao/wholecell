@@ -386,17 +386,13 @@ def accept(lo, size, halo, G, pores, pidx, PT, PQ, PC, st_off, STC, STR, BR, reg
 # with the core rule bitmasks.
 def squeeze_tile(rng, lo, size, halo, cell, st_off, STC, STR, BR, regmask, jl, jr, jn, placed, types, pos, quat,
                  vox_off, VOXP, vox_h, OC, OR, sq_jobs, n_rounds, n_iter, insert_frac, EXC=None, EXC_TYPE=None,
-                 args=None, band=None, grid_nm=0.0, max_s=0.0):
+                 args=None, band=None, grid_nm=0.0):
     """insert the copies RSA could not place (at most insert_frac x movable molecules, >= 50, per round) into the jobs
     marked in sq_jobs, relax the molecules of those jobs, keep the overlap-free ones; a round that does not raise the
     count is undone. Instances are grouped by job (as pack_tile returns them). Returns types, pos, quat, placed.
     args: evaluator arguments (G, pores, pidx, PT, PQ, PC) of the tile (default: the whole cell); band: (band_m,
-    band_w) per region (Regions.band_arrays; default none). grid_nm > 0: relax_fine with that grid cell (pack.squeeze.grid_nm);
-    max_s > 0: stop after max_s seconds (pack.squeeze.max_s): relaxation in chunks of 12 steps (same trajectory as one
-    call), the configuration reached is accepted as usual, no further rounds."""
-    import time
-    t_end = time.time() + max_s if max_s > 0 else None
-    chunk = 3 * WALL_EVERY
+    band_w) per region (Regions.band_arrays; default none). grid_nm > 0: relax_fine with that grid cell (pack.squeeze.grid_nm).
+    The work of one tile is fixed by n_rounds x n_iter relaxation steps (reproducible; no wall-clock cap)."""
     typ = types.astype(np.int64); P = pos.astype(np.float64); Q = quat.astype(np.float64)
     J = np.repeat(np.arange(len(jl)), placed)
     vol_job = np.array([bool(sq_jobs[j]) and vox_off[jr[j] + 1] > vox_off[jr[j]] for j in range(len(jl))], bool)
@@ -421,18 +417,8 @@ def squeeze_tile(rng, lo, size, halo, cell, st_off, STC, STR, BR, regmask, jl, j
         Q2 = np.concatenate([Q, nq]); J2 = np.concatenate([J, np.concatenate(nj)])
         reg = jr[J2].astype(np.int64); movable = vol_job[J2]
         rfn, hh = (relax_fine, float(grid_nm)) if grid_nm > 0 else (relax, H_MIN)
-        if t_end is None:
-            rfn(lo, size, halo, *args, st_off, STC, STR, regmask, typ2, P2, Q2, reg, movable, OC, OR, n_iter,
-                hh, STEP_MAX, ROT_MAX, WALL_EVERY)
-        else:
-            done = 0
-            while done < n_iter and time.time() < t_end:
-                k = min(chunk, n_iter - done)
-                tot = rfn(lo, size, halo, *args, st_off, STC, STR, regmask, typ2, P2, Q2, reg, movable, OC, OR, k,
-                          hh, STEP_MAX, ROT_MAX, WALL_EVERY)
-                done += k
-                if tot < 1e-3 * max(int(np.diff(st_off)[typ2[movable]].sum()), 1):
-                    break
+        rfn(lo, size, halo, *args, st_off, STC, STR, regmask, typ2, P2, Q2, reg, movable, OC, OR, n_iter,
+            hh, STEP_MAX, ROT_MAX, WALL_EVERY)
         cs = len(OR) + int(np.diff(st_off)[typ2].sum()) + 1000
         keep = accept(lo, size, halo, *args, st_off, STC, STR, BR, regmask, typ2, P2, Q2, reg, movable, OC, OR, cs, cs * 14,
                       bm, bw)
@@ -447,8 +433,6 @@ def squeeze_tile(rng, lo, size, halo, cell, st_off, STC, STR, BR, regmask, jl, j
         if keep.sum() <= len(typ):
             break                                         # no gain: keep the previous configuration
         typ, P, Q, J = typ2[keep], P2[keep], Q2[keep], J2[keep]
-        if t_end is not None and time.time() >= t_end:
-            break                                         # pack.squeeze.max_s reached
     o = np.argsort(J, kind="stable")
     return (typ[o].astype(types.dtype), P[o].astype(pos.dtype), Q[o].astype(quat.dtype),
             np.bincount(J, minlength=len(jl)).astype(placed.dtype))

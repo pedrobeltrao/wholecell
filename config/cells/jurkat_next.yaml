@@ -1,0 +1,15 @@
+# Jurkat NEXT build (v11; plan 2026-12-02/03, PLANNING_NOTES): the v10 cell config (jurkat.yaml: geometry, inventory
+# sources, rule sets, pre-placed structures, regions, validation, export) + the next-build stage fragments:
+#   inventory -> assembly preset unified_v1 (fragments/next_assembly_jurkat.yaml; owner: assembly rules)
+#   -> species table + library mode unified (fragments/next_structures_jurkat.yaml; wholecell/library/species_table.py,
+#      unified_stage.py) -> pre-placed -> pack preset unified_v1 -> validate -> export, all reading the packed library
+#      (wholecell/library/access.py; fragments/next_consumers_jurkat.yaml).
+# Site: release/site_next.yaml (afdb_root = data/inputs_cache/afdb_v6). Small test build: jurkat_next_test.yaml.
+extends: jurkat.yaml
+fragments:
+  - ../fragments/next_assembly_jurkat.yaml
+  - ../fragments/next_structures_jurkat.yaml
+  - ../fragments/next_consumers_jurkat.yaml
+pack:
+  preset: unified_v1        # wholecell/pack/switches.py UNIFIED_V1 (one packer preset for both cells; 500 nm tiles)
+  halo_nm: library          # largest bounding radius of the requested types + 1 nm (pack step; v10 fixed 40 nm)

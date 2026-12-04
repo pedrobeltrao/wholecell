@@ -14,6 +14,13 @@
   test_hook_and_mode         core_structures assembly hook registered; library.mode unified dispatches
   test_seq_map               AF model sequence != UniProt: UniProt numbering through a pairwise alignment (insertion
                              takes the preceding number; a different protein is not mapped)
+  test_pdb_missing_blobs     PDB chain (SIFTS segment with an offset, an expression tag outside it, an internal gap):
+                             residues of the mature UniProt sequence not observed = one 1.5x blob per segment, anchored
+                             like AF blobs (terminal: adjacent residue; internal: midpoint of the flanks); tag and signal
+                             peptide make no blob; mass = mature mass; missing_blobs off = observed residues only;
+                             observed residues inside a cleaved peptide are kept (no cleavage of deposited residues)
+  test_no_graft_no_rescue    no TM grafting / slab rescue in unified_v1; two parallel TM layers (gap junction) are not
+                             one slab (rejected), one layer is
   test_access_packed         wholecell.library.access: packed library of a build (manifest of packed references, species
                              ledger names, np.load-style entries, folder-style load_named) and per-file builds unchanged
 """
@@ -200,6 +207,74 @@ def test_access_packed():
             os.path.join(b2, "library", "library_manifest.tsv"), sep="\t", index=False)
         assert access.manifest(b2) == {"X": f} and access.lib_dir(b2) is None
         assert access.load(f)["st_r"].shape == (1,)
+
+
+def test_pdb_missing_blobs():
+    import gemmi
+    import pandas as pd
+    rng = np.random.default_rng(5)
+    useq = "".join(rng.choice(list("ACDEFGHIKLMNPQRSTVWY"), 100))
+    seqres = "GSH" + useq[50:80]                          # tag + UniProt 51-80; SEQRES 15-19 (UniProt 62-66) unobserved
+    three = {v: k for k, v in U.THREE.items() if k != "MSE"}
+    lines = [f"SEQRES {i // 13 + 1:3d} A {len(seqres):4d}  " + " ".join(three[a] for a in seqres[i:i + 13])
+             for i in range(0, len(seqres), 13)]
+    xyz = np.cumsum(rng.normal(size=(len(seqres), 3)) * 0.22, 0)
+    k = 1
+    for j, a in enumerate(seqres, 1):
+        if 15 <= j <= 19:
+            continue
+        x, y, z = xyz[j - 1] * 10                         # author numbering 101.. (not UniProt)
+        lines.append(f"ATOM  {k:5d}  CA  {three[a]} A{j + 100:4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00 20.00           C"); k += 1
+    st = gemmi.read_pdb_string("\n".join(lines) + "\nEND\n"); st.setup_entities(); st.assign_label_seq_id(True)
+    sf = pd.DataFrame(dict(PDB=["9zzz"], CHAIN=["A"], SP_PRIMARY=["PX"], RES_BEG=["4"], RES_END=["33"], SP_BEG=["51"]))
+    chs, _ = U.chains_from_pdb(st, U.sifts_segments(sf, "9zzz"), {"A": "PX"})
+    assert list(chs[0].resnum) == list(range(51, 62)) + list(range(67, 81)), "SIFTS offset; tag residues dropped"
+    f = dict(length=100, seq=useq, cleaved=[("SIGNAL", 1, 20)], tm=[], topo=[], barrel=False)
+    e, _ = U.assemble([U.prepare_chain(chs[0], f, af=False)], "pdb:9zzz")
+    a, m = e["arrays"], e["meta"]
+    assert m["n_blobs"] == 3 and m["n_missing"] == 55 and m["n_explicit"] == 25
+    assert list(a["blob_a"]) == [21, 62, 81] and list(a["blob_b"]) == [50, 66, 100] and list(a["blob_n"]) == [30, 5, 20]
+    assert np.allclose(a["blob_r"], [U.rad(1.5 * n * 0.110 * 1.21) for n in (30, 5, 20)], atol=1e-5)
+    assert abs(m["mass_kda"] - U.res_mass(useq[20:]) / 1e3) < 1e-3, "built mass = mature UniProt mass"
+    bx, rn = a["beads"].astype(float), a["resnum"]
+    cen = bx.mean(0)
+    for c, r, anc in zip(a["blob_c"].astype(float), a["blob_r"],
+                         [bx[rn == 51][0], 0.5 * (bx[rn == 61][0] + bx[rn == 67][0]), bx[rn == 80][0]]):
+        u = (anc - cen) / np.linalg.norm(anc - cen)       # AF rule: one radius beyond the anchor, away from the centroid
+        assert np.abs(c - (anc + u * r)).max() < 1e-3
+    assert len(a["st_r"]) == m["n_core_spheres"] + 3
+    P = dict(U.PRESET, missing_blobs=False)
+    e0, _ = U.assemble([U.prepare_chain(chs[0], f, P, af=False)], "pdb:9zzz", P=P)
+    assert e0["meta"]["n_blobs"] == 0 and e0["meta"]["cls"] == "full" and e0["meta"]["n_res"] == 25
+    # observed residues of a deposited chain are never cleaved (CASP1 CARD filament: PROPEP 1-119 observed); the
+    # cleaved range only stays out of the missing-residue blobs
+    f2 = dict(f, cleaved=[("SIGNAL", 1, 20), ("PROPEP", 21, 55)])
+    e2, _ = U.assemble([U.prepare_chain(chs[0], f2, af=False)], "pdb:9zzz")
+    m2, a2 = e2["meta"], e2["arrays"]
+    assert m2["n_explicit"] == 25 and m2["n_cut"] == 0 and list(a2["resnum"][:5]) == [51, 52, 53, 54, 55]
+    assert list(a2["blob_a"]) == [62, 81] and list(a2["blob_b"]) == [66, 100], "no blob for the cleaved 21-50"
+    assert abs(m2["mass_kda"] - U.res_mass(useq[50:]) / 1e3) < 1e-3
+    f3 = dict(f, cleaved=[("PROPEP", 1, 100)])            # all observed: the chain is kept whole (no 'no_residues')
+    assert U.assemble([U.prepare_chain(chs[0], f3, af=False)], "pdb:9zzz")[0]["meta"]["n_explicit"] == 25
+
+
+def test_no_graft_no_rescue():
+    import inspect
+    assert not {"tm_graft", "slab_rescue"} & set(U.PRESET), "TM grafting and the slab rescue are not unified_v1 rules"
+    assert "af_model" not in inspect.signature(U.build_pdb_assembly).parameters
+    assert "rescue" not in inspect.signature(U.orient_slab).parameters
+    assert not hasattr(U, "graft_missing_tm") and not hasattr(U, "af_chain_reader")
+    # two membranes (gap junction: two hemichannels 8 nm apart): at most half the TM residues fit one slab -> rejected
+    rng = np.random.default_rng(7)
+    n = 400
+    xy = rng.uniform(-4, 4, (n, 2))                      # ~8 nm wide layers
+    z = np.r_[rng.normal(0, 0.5, n // 2), rng.normal(8.0, 0.5, n // 2)]
+    xyz = np.c_[xy, z]
+    tm = np.ones(n, bool)
+    o, info = U.orient_slab(xyz, tm, np.zeros(n, bool), np.zeros(n, bool))
+    assert o is None and info["fail"] == "no convincing membrane slab" and info["frac_tm_in_slab"] <= 0.6, info
+    o, info = U.orient_slab(xyz[: n // 2], tm[: n // 2], np.zeros(n // 2, bool), np.zeros(n // 2, bool))
+    assert o is not None, "one hemichannel = one slab"
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ MRNA_MEAN_NT = 1500
 # compartment held. Trees of PACK_PER residues per sphere are made from the beads for packing only (pack_trees).
 # Six matrix-rich test tiles of build R: 87.9% of the matrix request placed with the library trees, 93.1% with 15
 # residues per sphere (2.6 times the CPU), 94.9% with 8 (7 times); species under 80% placed: 13, 3, 9.
-PACK_PER = 15           # residues (or nucleotides) per sphere; 0: the library's trees
+PACK_PER = int(os.environ.get("YC_PACK_PER", "15"))   # residues (or nucleotides) per sphere; 0: the library's trees (env: next build)
 
 
 def pack_trees(lib_ids, per, nproc=NPROC):

@@ -112,13 +112,17 @@ def legacy_keys(raw: dict, source: str = "config") -> dict:
 
 def load_raw(cell: str) -> dict:
     """raw YAML with `extends:` resolved (a config may extend another config file, relative to its own folder);
-    pre-A0c key names are renamed (legacy_keys)"""
+    pre-A0c key names are renamed (legacy_keys). `fragments: [file, ...]` (relative to the config's folder): config
+    fragments merged in that order after the parent and before the config's own keys (next-build cell configs =
+    the current cell config + the next-build fragments of each stage)."""
     path = cell_config_path(cell)
     raw = legacy_keys(yaml.safe_load(open(path)), path)
-    if raw.get("extends"):
-        parent = load_raw(os.path.join(os.path.dirname(path), raw.pop("extends")))
-        raw = _merge(parent, raw)
-    return raw
+    frags = raw.pop("fragments", None) or []
+    base = load_raw(os.path.join(os.path.dirname(path), raw.pop("extends"))) if raw.get("extends") else {}
+    for f in frags:
+        fp = os.path.join(os.path.dirname(path), f)
+        base = _merge(base, legacy_keys(yaml.safe_load(open(fp)) or {}, fp))
+    return _merge(base, raw) if (base or frags) else raw
 
 
 class CellConfig(dict):

@@ -36,7 +36,9 @@ steps:
   - {step: structure_library, where: core, rule: library, module: "wholecell/library (mode build) + plugins/yeast/data/library TSVs", status: ported+run,
      note: "A3: L1-L5 at level T vs the port build s0"}
   - {step: engine_library, where: plugin, rule: library_yeast_engine_lib, module: plugins/yeast/bridge.py engine_lib, status: ported+run,
-     note: "writable copy of the sealed library for the vendored assembly hooks and pre-placed models"}
+     note: "writable copy of the sealed library for the vendored assembly hooks and pre-placed models; next build (library.mode unified): the listed template / cache files of the frozen v9 engine library (plugins/yeast/data/engine_lib_next.tsv) before the assembly"}
+  - {step: engine_library_packed, where: plugin, rule: preplaced_yeast_engine_lib_packed, module: plugins/yeast/bridge.py engine_lib_packed, status: ported,
+     note: "next build (library.mode unified): the packed library's species written into engine/lib as <species>.npz (format view for the vendored engine; ~6k files)"}
   # ---------------- pre-placed structures (serial builders, rule preplaced_serial; A6)
   - {step: stage2_view, where: plugin, rule: preplaced_yeast_engine_view, module: plugins/yeast/bridge.py engine_view, status: ported+run,
      note: "package native geometry, core tile measures (yeast names), assembly tables in the engine layout"}

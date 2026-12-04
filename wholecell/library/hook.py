@@ -15,9 +15,8 @@ assembly that cannot be oriented returns None when `tm` is true (rejected), else
 
 Config: inventory.params.assembly_steps.structures:
     {features: <UniProt REST table>, afdb_dimer_dirs: [<dir>, ...], pdb_dir: <assembly cache>, sifts: <SIFTS table>,
-     out: <prefix of the packed library, default build:inventory/assembly/structures>,
-     afdb_tar, afdb_tar_index: <AFDB monomer proteome tar + index> (optional: TM helices missing from PDB chains grafted
-     from the AF monomer before orientation, preset tm_graft; without them no grafting)}
+     out: <prefix of the packed library, default build:inventory/assembly/structures>}
+    (afdb_tar / afdb_tar_index keys of older configs are ignored: TM grafting was removed 2026-12-04)
 (values: frozen-input names, 'name/relative path', 'build:...' or paths, resolved by the step's `frozen`).
 """
 from __future__ import annotations
@@ -60,10 +59,6 @@ class CoreStructures:
         self.sifts_path = R(c["sifts"]) if c.get("sifts") else None
         self.out = R(c.get("out", "build:inventory/assembly/structures"))
         self.P = dict(U.PRESET); self.P.update(c.get("params") or {})
-        self.af_model = None                              # AFDB monomers for TM grafting onto PDB assemblies (tm_graft)
-        if c.get("afdb_tar") and c.get("afdb_tar_index"):
-            import json
-            self.af_model = U.af_chain_reader(R(c["afdb_tar"]), json.load(open(R(c["afdb_tar_index"]))))
         self.lib = U.PackedLib()
         self.info = {}
         self._feats = {}
@@ -122,8 +117,7 @@ class CoreStructures:
             keep_nuc = tuple(c for c in na if rna_chain_belongs(cname, desc.get(c, ""), n_rna))
         F = self.feats(sorted(keep_acc))
         def go(orient="auto"):
-            return U.build_pdb_assembly(path, pid, cmap, F, sf, P=self.P, ident=ing_id, keep_nucleic=keep_nuc, orient=orient,
-                                        af_model=self.af_model)
+            return U.build_pdb_assembly(path, pid, cmap, F, sf, P=self.P, ident=ing_id, keep_nucleic=keep_nuc, orient=orient)
         e, info = go()
         e, info = self._keep(e, info, ing_id, tm, lambda: go("none"))
         if e is None:
@@ -157,7 +151,7 @@ class CoreStructures:
         cmap = {c: a for c, a in zip(sf.CHAIN, sf.SP_PRIMARY) if (only_acc is None or a == only_acc)}
         F = self.feats(sorted(set(cmap.values())))
         def go(orient="auto"):
-            return U.build_pdb_assembly(path, pid, cmap, F, sf, P=self.P, ident=lib_id, orient=orient, af_model=self.af_model)
+            return U.build_pdb_assembly(path, pid, cmap, F, sf, P=self.P, ident=lib_id, orient=orient)
         e, info = go()
         e, info = self._keep(e, info, lib_id, tm, lambda: go("none"))
         return (None, info) if e is None else (int(e["meta"]["n_explicit"]), info)

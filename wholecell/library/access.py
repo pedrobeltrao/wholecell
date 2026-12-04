@@ -52,6 +52,7 @@ class _Packed:
         M = pd.read_csv(prefix + ".tsv.gz", sep="\t", keep_default_na=False, dtype=str)
         self.src = dict(zip(M["id"], M["src"]))
         self.memb = dict(zip(M["id"], M["membrane"]))
+        self.accs = dict(zip(M["id"], M["accs"])) if "accs" in M.columns else {}
         led = os.path.join(os.path.dirname(prefix), "species_ledger.tsv")
         self.entry_of = {}
         if os.path.exists(led):
@@ -133,6 +134,17 @@ def load(r):
     return np.load(r)
 
 
+def chain_accs(r):
+    """UniProt accession of every chain index of a packed entry (the entry table's `accs`, ';'-separated in chain
+    order; '' for nucleic-acid chains and for entries without chain accessions, e.g. curated copies); None for a
+    per-file reference (per-file npz entries carry no chain accessions)"""
+    if not is_packed(r):
+        return None
+    prefix, _, eid = r[len(PREFIX):].rpartition("#")
+    a = packed(prefix).accs.get(eid, "")
+    return np.array(a.split(";") if a else [], dtype=object)
+
+
 def manifest(bdir, npz_only=True):
     """{species: reference} of the build's library: library_manifest.tsv when present (npz files and packed
     references; every row unless npz_only), else the packed library itself (packed_manifest)"""
@@ -194,3 +206,25 @@ def load_named(lib_dir_, name):
         return Entry(P, e) if e is not None else None
     f = os.path.join(lib_dir_, f"{name}.npz")
     return np.load(f) if os.path.exists(f) else None
+
+
+def entry_masses(bdir):
+    """{species (ing_id of the species ledger) and entry id: mass_kda} of the packed library of a build ({} for a
+    per-file library or entries without a mass)"""
+    import pandas as pd
+    pre = packed_prefix(bdir)
+    if pre is None:
+        return {}
+    M = pd.read_csv(pre + ".tsv.gz", sep="\t", keep_default_na=False, dtype=str)
+    m = {}
+    for i, x in zip(M["id"], M["mass_kda"]):
+        if x not in ("", "nan"):
+            m[i] = float(x)
+        else:                                             # curated copies without a mass: 110 Da per amino-acid bead,
+            k = load(ref(pre, i))["kind"]                 # 330 Da per nucleotide bead (the builder's constants)
+            m[i] = (110.0 * int((k == 0).sum()) + 330.0 * int((k != 0).sum())) / 1e3
+    led = os.path.join(os.path.dirname(pre), "species_ledger.tsv")
+    if os.path.exists(led):
+        L = pd.read_csv(led, sep="\t", keep_default_na=False, dtype=str)
+        m.update({s: m[e] for s, e in zip(L.ing_id, L.entry) if e in m})
+    return m

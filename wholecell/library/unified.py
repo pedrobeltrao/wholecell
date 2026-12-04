@@ -12,14 +12,19 @@
   AF complexes   AFDB homodimers / 2-protein heterodimers (full length): the same cleaved-peptide removal and core + blob
                  rule per chain, no pLDDT trimming.
   PDB assemblies an RCSB assembly file with an explicit chain -> UniProt map (from the assembly stage; SIFTS numbering);
-                 cleaved peptides removed; observed residues only.
+                 the deposited residues are built as they are (observed residues are never cleaved, nothing is
+                 grafted from AF models); residues of the mature UniProt sequence (cleaved peptides excluded) that
+                 the structure does not show = one coarse blob per contiguous segment (the AF blob rule: volume 1.5x,
+                 terminal segments anchored on the adjacent observed residue, internal ones on the midpoint of the
+                 two flanking observed residues; preset missing_blobs).
   membranes      cleaved peptides are removed BEFORE orientation. Monomers: the summed TRANSMEM direction -> +z (as v10/v9),
                  sides from UniProt TOPO_DOM (no annotation: signal peptide -> N-terminal block lumenal, else the largest
                  soluble block cytoplasmic, alternating across TM segments: the Jurkat reorient_tm rule, now for both cells),
                  1-2-pass monomers: soluble core blocks >= 30 residues moved out of the slab (|z| >= 2.3 nm; Jurkat
                  reorient_tm, now for both cells). Outer-membrane beta-barrels (integral multi-pass, no TRANSMEM): strands
-                 as TM residues, slab scan. Complexes: slab scan (membrane_orient.orient numerics); a membrane complex
-                 that cannot be oriented is rejected (status orient_failed, no entry). Blobs of membrane entries are kept
+                 as TM residues, slab scan. Complexes (AF and PDB): slab scan (membrane_orient.orient numerics: >= 60 %
+                 of the TM residues in the slab, score >= 0.45; no rescue below that); a membrane complex that cannot be
+                 oriented is rejected (status orient_failed, no entry). Blobs of membrane entries are kept
                  out of the slab (|z| >= 2.3 nm + radius, on the side of their anchor / topology).
   sphere trees   adaptive rule for packing in both cells: KMeans trees at 30, 15, 8, 5 residues per sphere, the first whose
                  union volume <= 2.5 x 1.21 nm3/kDa x mass of the explicit residues (else the finest); entries with
@@ -63,12 +68,8 @@ PRESET = dict(
     min_core=10,                                      # a core of < 10 residues is no core (one sphere)
     seq_map_min_identity=0.9,                         # AF model sequence != UniProt: features mapped through a pairwise
                                                       # alignment when >= 90 % of the aligned pairs are identical
-    slab_rescue=(0.85, 0.15),                         # complexes: slab accepted below score 0.45 when >= 85 % of the TM
-                                                      # residues are in it and score >= 0.15 (orient_slab rescue)
-    tm_graft=True,                                    # PDB assemblies: AF TM helices grafted onto chains missing them
-                                                      # (v10 tm_graft rule: < 50 % of TRANSMEM residues observed;
-                                                      # superposition on AF CA pLDDT >= 70, >= 20 residues, RMSD <= 3 A;
-                                                      # TM residues + AF residues pLDDT >= 50 added; clash limits)
+    missing_blobs=True,                               # PDB chains: residues of the mature UniProt sequence not in the
+                                                      # structure -> one 1.5x blob per contiguous segment (AF blob rule)
 )
 
 AA_MASS = dict(A=71.0788, R=156.1875, N=114.1038, D=115.0886, C=103.1388, E=129.1155, Q=128.1307, G=57.0519,
@@ -298,12 +299,11 @@ def _score(X, tm, dirs, out):
     return s_tm - s_out, s_tm, zc
 
 
-def orient_slab(xyz, tm, ns, ps, seed=0, out=None, min_score=0.45, min_in=0.6, rescue=None):
+def orient_slab(xyz, tm, ns, ps, seed=0, out=None, min_score=0.45, min_in=0.6):
     """membrane_orient.orient (unchanged numerics): the normal that puts the most TM residues in a +-1.6 nm slab and the
-    fewest others; sign from N-side / P-side residues, else the side with more soluble mass is cytoplasmic.
-    rescue = (min fraction of TM residues in the slab, min score): a slab below min_score is still accepted when that
-    many TM residues are coplanar (large transporters / channels whose re-entrant loops and unannotated in-membrane
-    residues lower the score; info 'rescued'). Returns (oriented xyz, info) or (None, info)."""
+    fewest others; sign from N-side / P-side residues, else the side with more soluble mass is cytoplasmic. Accepted
+    when >= min_in of the TM residues are in the slab and score >= min_score. Returns (oriented xyz, info) or
+    (None, info)."""
     info = dict(n_tm=int(tm.sum()))
     if tm.sum() < MIN_TM_BEADS:
         info["fail"] = "too few TM residues in the structure"
@@ -340,9 +340,6 @@ def orient_slab(xyz, tm, ns, ps, seed=0, out=None, min_score=0.45, min_in=0.6, r
         info["sign_from"] = "soluble mass"
     info.update(score=round(float(best[0]), 3), frac_tm_in_slab=round(float(best[2]), 3))
     if best[2] < min_in or best[0] < min_score:
-        if rescue and best[2] >= rescue[0] and best[0] >= rescue[1]:
-            info["rescued"] = f"frac_tm_in_slab >= {rescue[0]}, score >= {rescue[1]}"
-            return o, info
         info["fail"] = "no convincing membrane slab"
         return None, info
     return o, info
@@ -521,67 +518,12 @@ def map_to_uniprot(aa, useq, min_identity=0.9):
     return rn, dict(note=note, identity=ident, aligned=int(al.sum()))
 
 
-# ------------------------------------------------------------------ TM grafting (PDB assemblies; port of v10 tm_graft)
-def graft_missing_tm(chs, feats, af_model, P=PRESET):
-    """v10 rule (wholecell/library/legacy/tm_graft.py, numerics unchanged) on unified Chains: for every chain of a
-    TRANSMEM protein with < 50 % of its TM residues observed, the AFDB monomer (af_model(acc) -> Chain or None) is
-    superposed on the chain's CA over residues observed in both with AF pLDDT >= 70 (>= 20, RMSD <= 3 A); AF residues
-    absent from the chain are added when they are TM residues or have pLDDT >= 50; clash check against the other chains
-    (CA-CA < 3 A): rejected if > 15 % of the added or > 2 % of the added TM residues clash, else clashing non-TM residues
-    dropped. Chains are extended in place (residues re-sorted by UniProt number; added residues keep the AF pLDDT).
-    Returns notes {chain index: text}."""
-    from scipy.spatial import cKDTree
-    notes = {}
-    cache = {}
-    for ci, c in enumerate(chs):
-        f = feats.get(c.acc) if c.acc else None
-        if not f or not f.get("tm") or (c.kind == 1).all():
-            continue
-        tm_pos = np.concatenate([np.arange(a, b + 1) for a, b, _ in f["tm"]])
-        present = set(c.resnum.tolist())
-        if np.mean([p in present for p in tm_pos]) >= 0.5:
-            continue
-        if c.acc not in cache:
-            cache[c.acc] = af_model(c.acc)
-        m = cache[c.acc]
-        if m is None:
-            notes[ci] = f"{c.acc} no AF model"; continue
-        amap = {int(p): i for i, p in enumerate(m.resnum)}
-        common = [(i, amap[int(p)]) for i, p in enumerate(c.resnum) if int(p) in amap and m.plddt[amap[int(p)]] >= 70]
-        if len(common) < 20:
-            notes[ci] = f"{c.acc} <20 confident common residues"; continue
-        Qi = np.array([i for i, _ in common]); Pi = np.array([j for _, j in common])
-        Rm, t = kabsch(m.xyz[Pi], c.xyz[Qi])
-        rmsd = float(np.sqrt(((m.xyz[Pi] @ Rm.T + t - c.xyz[Qi]) ** 2).sum(1).mean()) * 10)
-        if rmsd > 3.0:
-            notes[ci] = f"{c.acc} superposition RMSD {rmsd:.1f} A"; continue
-        tmset = set(tm_pos.tolist())
-        new = [j for j, p in enumerate(m.resnum) if int(p) not in present and (int(p) in tmset or m.plddt[j] >= 50)]
-        if not new:
-            continue
-        nx = m.xyz[new] @ Rm.T + t
-        others = np.concatenate([o.xyz for k, o in enumerate(chs) if k != ci] or [np.zeros((0, 3))])
-        cn = ""
-        if len(others):
-            d, _ = cKDTree(others).query(nx)
-            cl = d < 0.30
-            is_tm = np.array([int(m.resnum[j]) in tmset for j in new])
-            if cl.mean() > 0.15 or (cl & is_tm).mean() > 0.02:
-                notes[ci] = f"{c.acc} graft clashes ({cl.mean():.0%})"; continue
-            if cl.any():
-                keep = ~cl; new = [j for j, k in zip(new, keep) if k]; nx = nx[keep]; cn = f", {int(cl.sum())} clashing dropped"
-        xyz = np.vstack([c.xyz, nx]); rn = np.r_[c.resnum, m.resnum[new]]; pl = np.r_[c.plddt, m.plddt[new]]
-        aa = np.r_[c.aa, m.aa[new]]; kd = np.r_[c.kind, np.zeros(len(new), np.int8)]
-        o = np.argsort(rn, kind="stable")
-        c.xyz, c.resnum, c.plddt, c.aa, c.kind = xyz[o], rn[o], pl[o], aa[o], kd[o]
-        notes[ci] = f"{c.acc} +{len(new)} (RMSD {rmsd:.1f} A{cn})"
-    return notes
-
-
 # ------------------------------------------------------------------ core of one entry
 def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
     """cleaved-peptide removal, sequence check, TM / side masks, disorder mask. Returns dict with the kept chain arrays
-    and per-residue masks (tm, side, dis), class, counts."""
+    and per-residue masks (tm, side, dis), class, counts. Cleaved peptides (P['cleave']) are cut from AF models (the
+    precursor sequence); a deposited (PDB) chain keeps every residue it shows, and cleaved ranges are only left out of
+    its missing-residue blobs (af=False)."""
     f = feat or {}
     L = len(ch.resnum)
     seq_ok = True
@@ -600,7 +542,7 @@ def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
                 seq_ok = True
     cut = np.zeros(L, bool)
     cut_kinds = []
-    if cleave and seq_ok:
+    if cleave and af and seq_ok:                          # AF models only: observed PDB residues are never cut
         for k, a, b in f.get("cleaved", []):
             if k in P["cleave"]:
                 m = (ch.resnum >= a) & (ch.resnum <= b)
@@ -608,11 +550,29 @@ def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
                     cut |= m; cut_kinds.append(f"{k}:{a}-{b}")
     keep = ~cut
     xyz, rn, pl, aa, kd = ch.xyz[keep], ch.resnum[keep], ch.plddt[keep], ch.aa[keep], ch.kind[keep]
+    # experimental chains: residues of the mature UniProt sequence the structure does not show (unobserved, construct
+    # boundaries) are added as disordered residues -> one blob per contiguous segment (_blobs, the AF rule). Their
+    # coordinates are interpolated along the chain (display / frame only; never explicit beads).
+    miss = np.zeros(len(rn), bool)
+    if not af and P.get("missing_blobs") and seq_ok and useq and len(rn) and not kd.any():
+        want = np.ones(len(useq) + 1, bool); want[0] = False
+        for k, a, b in (f.get("cleaved", []) if cleave else []):
+            if k in P["cleave"]:
+                want[max(a, 1):b + 1] = False
+        want[rn] = False
+        add = np.flatnonzero(want)
+        if len(add):
+            o = np.argsort(rn, kind="stable")
+            ax = np.stack([np.interp(add, rn[o], xyz[o, d]) for d in range(3)], 1)
+            o = np.argsort(np.r_[rn, add], kind="stable")
+            xyz, rn = np.vstack([xyz, ax])[o], np.r_[rn, add][o]
+            pl, aa = np.r_[pl, -np.ones(len(add))][o], np.r_[aa, [useq[i - 1] for i in add]][o]
+            kd, miss = np.r_[kd, np.zeros(len(add), np.int8)][o], np.r_[miss, np.ones(len(add), bool)][o]
     tmseg = []
     tm = np.zeros(len(rn), bool)
     if seq_ok or not useq:
         for a, b, _ in f.get("tm", []):
-            m = (rn >= a) & (rn <= b)
+            m = (rn >= a) & (rn <= b) & ~miss
             if m.sum() >= 5:                              # a TM segment cleaved off (GPI-anchor propeptide) is dropped
                 tmseg.append(m); tm |= m
     side = np.zeros(len(rn), np.int8)
@@ -631,6 +591,9 @@ def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
         dis = np.ones(len(rn), bool)
     elif af and D > P["d_max"]:
         cls = "core_blobs"
+    elif miss.any():                                      # experimental chain with unobserved residues
+        cls = "core_blobs"
+        dis = miss
     else:
         cls = "full"
         dis = np.zeros(len(rn), bool)
@@ -651,7 +614,7 @@ def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
                 D=D, n_cut=int(cut.sum()), cut=";".join(cut_kinds), seq_ok=seq_ok, seq_map=seq_map, barrel=barrel,
                 signal=any(k == "SIGNAL" for k, _, _ in f.get("cleaved", [])), acc=ch.acc,
                 length=int(f.get("length") or 0), mass_core=mass_core, mass_all=mass_all, uncovered=unc,
-                model_last=int(ch.resnum.max()) if L else 0)
+                model_last=int(ch.resnum.max()) if L else 0, n_missing=int(miss.sum()))
 
 
 def _blobs(prep, ci, xyz, cen, P):
@@ -736,8 +699,7 @@ def assemble(preps, src, membrane="auto", P=PRESET, orient_kw=None, ident=""):
             side_all = np.concatenate([p["side"] for p in preps])
             ns, ps = (side_all > 0) & core, (side_all < 0) & core
             ms = BARREL_MIN_SCORE if barrel else 0.45
-            o, oinfo = orient_slab(xyz_all[core], tmm[core], ns[core], ps[core], min_score=ms,
-                                   rescue=None if barrel else P.get("slab_rescue"), **(orient_kw or {}))
+            o, oinfo = orient_slab(xyz_all[core], tmm[core], ns[core], ps[core], min_score=ms, **(orient_kw or {}))
             if o is None and barrel and n_chain == 1:     # annotated integral barrel monomer: best slab even if weak
                 o, oinfo = orient_slab(xyz_all[core], tmm[core], ns[core], ps[core], min_score=0.0, min_in=0.0)
                 oinfo["low_confidence"] = True
@@ -815,8 +777,8 @@ def assemble(preps, src, membrane="auto", P=PRESET, orient_kw=None, ident=""):
                 n_coarse=int((~core).sum()) + n_unc, n_uncovered=n_unc, n_blobs=len(blobs),
                 n_cut=int(sum(p["n_cut"] for p in preps)), cut="|".join(p["cut"] for p in preps if p["cut"]),
                 seq_ok=all(p["seq_ok"] for p in preps), seq_map="|".join(p.get("seq_map", "") for p in preps if p.get("seq_map")),
-                graft="|".join(p.get("graft", "") for p in preps if p.get("graft")),
                 D=int(sum(p["D"] for p in preps)),
+                n_missing=int(sum(p.get("n_missing", 0) for p in preps)),
                 tree_per=per, n_core_spheres=len(tr), n_spheres=len(R_), mass_kda=round(total_kda, 3),
                 core_kda=round(kda_core, 3), tree_ratio_core=round(ratio, 3) if ratio == ratio else float("nan"),
                 tree_ratio_total=round(vol_tree / max(total_kda * P["vol_per_kda"], 1.0), 3) if vol_tree == vol_tree else float("nan"),
@@ -868,15 +830,18 @@ def sifts_segments(sifts_df, pdb):
     return seg
 
 
-def chains_from_pdb(st, seg, chain_map, keep_nucleic=()):
-    """[Chain] of an RCSB assembly: protein chains named in chain_map ({pdb chain id: accession}; assembly copies 'A-2'
-    map through 'A'), residues numbered in UniProt through SIFTS (residues outside a SIFTS segment of that accession are
-    dropped); nucleic-acid chains in keep_nucleic kept as kind 1. Returns (chains, dropped chain names)."""
+def chains_from_pdb(st, seg, chain_map, keep_nucleic=(), match_copies=False):
+    """[Chain] of an RCSB assembly: protein chains named in chain_map ({exact chain name of the assembly file: accession};
+    symmetry copies such as 'A-2' are built only when listed themselves), residues numbered in UniProt through SIFTS
+    (a copy uses the SIFTS segments of its author chain 'A'; residues outside a segment of that accession are dropped);
+    nucleic-acid chains listed in keep_nucleic (exact names) kept as kind 1. match_copies (TRANSITION, assembly outputs
+    before rev. 2026-12-03 whose PDB rows had no chain map: map made from SIFTS author chains): a copy 'A-2' follows 'A'.
+    Returns (chains, dropped chain names)."""
     import gemmi
     out, dropped = [], []
     for ch in st[0]:
         base = ch.name.split("-")[0]
-        acc = chain_map.get(base) or chain_map.get(ch.name)
+        acc = chain_map.get(ch.name) or (chain_map.get(base) if match_copies else None)
         x, n, a, k = [], [], [], []
         if acc:
             segs = [s for s in seg.get(base, []) if s[2] == acc]
@@ -898,7 +863,7 @@ def chains_from_pdb(st, seg, chain_map, keep_nucleic=()):
                 c = Chain(x, n, -np.ones(len(x)), a, acc, k); c.name = ch.name; out.append(c)
             else:
                 dropped.append(ch.name)
-        elif base in keep_nucleic or ch.name in keep_nucleic:
+        elif ch.name in keep_nucleic:
             for res in ch:
                 info = gemmi.find_tabulated_residue(res.name)
                 if info is None or not info.is_nucleic_acid():
@@ -915,29 +880,24 @@ def chains_from_pdb(st, seg, chain_map, keep_nucleic=()):
 
 
 def build_pdb_assembly(path, pdb, chain_map, feats, sifts_df, P=PRESET, ident=None, keep_nucleic=(), orient="auto",
-                       membrane=None, af_model=None):
-    """RCSB assembly file + chain -> accession map -> (entry, info). orient: auto (slab scan when TM residues are
-    present; failure rejects) | none | ring_axis (NPC-type rings: smallest-variance axis, midplane at the median z).
-    af_model(acc) -> Chain of the AFDB monomer (or None): with P['tm_graft'], TM helices missing from the deposited
-    chains are grafted from it first (graft_missing_tm; v10 rule)."""
+                       membrane=None, match_copies=False):
+    """RCSB assembly file + chain -> accession map -> (entry, info). orient: auto (the ordinary rule: slab scan when
+    TM residues are observed; failure rejects, status orient_failed) | none | ring_axis (NPC-type rings:
+    smallest-variance axis, midplane at the median z). The deposited chains are built as they are (no residues
+    grafted from AF models: the assembly uses a membrane PDB entry only when >= 50 % of its TM residues are resolved)."""
     import gemmi
     st = gemmi.read_structure(path)
     st.remove_hydrogens(); st.remove_ligands_and_waters(); st.setup_entities()
     seg = sifts_segments(sifts_df, pdb)
-    chs, dropped = chains_from_pdb(st, seg, chain_map, keep_nucleic)
+    chs, dropped = chains_from_pdb(st, seg, chain_map, keep_nucleic, match_copies=match_copies)
     if not chs:
         return None, dict(status="no_chains", dropped=dropped)
-    gnotes = graft_missing_tm(chs, feats, af_model, P) if (P.get("tm_graft") and af_model is not None and orient == "auto") else {}
-    preps = []
-    for ci, c in enumerate(chs):
-        pr = prepare_chain(c, feats.get(c.acc) if c.acc else None, P, af=False)
-        if ci in gnotes:
-            pr["graft"] = f"{getattr(c, 'name', ci)}:{gnotes[ci]}"
-        preps.append(pr)
+    preps = [prepare_chain(c, feats.get(c.acc) if c.acc else None, P, af=False) for c in chs]
     src = f"pdb:{pdb}"
     if orient == "ring_axis":
-        X = np.concatenate([p["xyz"] for p in preps]); X = X - X.mean(0)
-        w, V = np.linalg.eigh(np.cov(X.T)); o = X @ rot_to_z(V[:, 0]).T; o[:, 2] -= np.median(o[:, 2])
+        X = np.concatenate([p["xyz"] for p in preps]); obs = ~np.concatenate([p["dis"] for p in preps])
+        X = X - X[obs].mean(0)                            # axes from the observed residues (not the interpolated ones)
+        w, V = np.linalg.eigh(np.cov(X[obs].T)); o = X @ rot_to_z(V[:, 0]).T; o[:, 2] -= np.median(o[obs, 2])
         off = 0
         for p in preps:
             p["xyz"] = o[off:off + len(p["xyz"])]; p["tm"] = np.zeros(len(p["xyz"]), bool); p["tmseg"] = []
@@ -949,7 +909,6 @@ def build_pdb_assembly(path, pdb, chain_map, feats, sifts_df, P=PRESET, ident=No
         return e, info
     e, info = assemble(preps, src, membrane="none" if orient == "none" else "auto", P=P, ident=ident or pdb)
     info["dropped"] = dropped
-    info["graft"] = {str(getattr(chs[k], "name", k)): v for k, v in gnotes.items()}
     if e is not None:
         e["meta"]["dropped_chains"] = ",".join(dropped)
     return e, info
@@ -1080,17 +1039,6 @@ def read_member(tar_path, off, size):
     with open(tar_path, "rb") as fh:
         fh.seek(off)
         return gzip.decompress(fh.read(size)).decode()
-
-
-def af_chain_reader(tar_path, idx):
-    """af_model(acc) -> Chain of the AFDB F1 monomer model (UniProt numbering, pLDDT) or None (for graft_missing_tm)"""
-    def get(acc):
-        txt = read_f1(tar_path, idx, acc) if acc else None
-        if txt is None:
-            return None
-        st = read_model_text(txt, "m.cif.gz"); st.remove_hydrogens()
-        return chains_from_af(st, [acc])[0]
-    return get
 
 
 def read_f1(tar_path, idx, acc):

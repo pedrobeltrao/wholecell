@@ -266,6 +266,9 @@ def run(cfg, bdir, inp: common.Inputs, out_json, out_tsv, overwrite=False, nproc
     pc = (cfg.get("validate", {}) or {}).get("placement", {}) or {}
     t0 = time.time()
     n_all = inp.n_tiles()
+    done = os.path.join(bdir, "pack", "pack_done.json")
+    if tiles is None and os.path.exists(done) and json.load(open(done)).get("subset"):
+        tiles = json.load(open(done))["subset"]          # small test build (pack.subset): the packed tiles
     if tiles is None:
         n = int(n_tiles or pc.get("n_tiles", 300))
         tiles = common.sample_tiles(cfg, n_all, n, seed=pc.get("seed"))

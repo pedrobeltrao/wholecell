@@ -3,6 +3,7 @@
 # Changed: registered serial builders (one per block), the growing obstacle sets of stage 3 (MC/MR, CC/CR, OC/OR) as
 # ctx.obs["cortex"], ["actin"], ["other"]; stream numbers are params. Numerics: pipeline/eisosomes.py, mcc.py,
 # cytoskeleton.py, amphiphysin.py, actin_patches.py, inventory.py (unchanged).
+# Changed (next build, 2026-12-04): yeast.amphiphysin params.het (species placed; replaces the engine constant).
 """Yeast cell-cortex structures (serial pre-placed builders).
 
 yeast.eisosomes       Pil1/Lsp1 coats in the PM furrows (every Pil1/Lsp1 form reduced by the share in coats).
@@ -121,6 +122,11 @@ def amphiphysin(ctx, params):
     amph = ctx.mod("amphiphysin")
     exp3 = ctx.exp3
     MC, MR = ctx.obs["cortex"]; CC, CR = ctx.obs["actin"]
+    # params.het (next build): the Rvs161-Rvs167 species of the unified assembly (CPX_1335_..., the same AFDB model
+    # AF-0000000210771937): its structure and pool replace the engine's library type RVS161_RVS167_het (amph.LIB_ID),
+    # which no assembly species uses any more (pool 0: nothing placed). Absent (v9): unchanged.
+    if "het" in params:
+        amph.LIB_ID = params["het"]
     rv_pool = rvs_pool(exp3, amph.LIB_ID)
     rv, n_rv = amph.place(ctx.cell, ctx.lp, rv_pool, obstacles=(np.concatenate([MC, CC]), np.concatenate([MR, CR])),
                           seed=params.get("seed", 67), log=ctx.log)

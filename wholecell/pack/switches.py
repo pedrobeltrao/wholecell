@@ -52,8 +52,8 @@ DEFAULTS = {
     #   Pack-time tuning (2026-12-03; 0 = off, the v9 / B1 behaviour):
     #   grid_nm: relaxation neighbour-grid cell (nm) of relax_fine (exact, same contacts; 0 = relax: cells of largest
     #      movable + largest radius). skip_tile_fill: no squeeze in a tile whose jobs are placed >= this fraction by
-    #      mass (all regions). max_s: wall-time cap (s) of the squeeze of one tile, checked every 12 relaxation steps
-    #      and between rounds (the configuration reached is still accepted exactly; results then depend on CPU speed).
+    #      mass (all regions). The squeeze work of a tile is fixed by rounds x iterations (no wall-clock cap: the
+    #      2026-12-03 max_s cap made results depend on CPU speed; removed 2026-12-03, unified_v1 uses a step budget).
     #   guard (2026-12-03): none | mass | mass_region. The squeeze keeps a round when it raises the copy count, which can
     #      lower the placed MASS (yeast nucleolus tile 215: 82.4% -> 78.8%, large pre-ribosomes evicted for small
     #      proteins). mass: the squeeze result of a tile is kept only if the tile's placed mass (all its jobs) did not
@@ -61,7 +61,7 @@ DEFAULTS = {
     #      mass_region: the same, but every squeezed region of the tile must keep its placed mass (a per-region revert
     #      is not exact: regions without a membrane between them, nucleolus / nucleoplasm, can overlap when states mix).
     "squeeze": {"scope": "none", "threshold": 0.97, "rounds": 4, "iterations": 60, "insert_frac": 0.15,
-                "grid_nm": 0.0, "skip_tile_fill": 0.0, "max_s": 0.0, "guard": "none"},
+                "grid_nm": 0.0, "skip_tile_fill": 0.0, "guard": "none"},
     # P7 type-specific exclusion zones (origin: yeast wc3d.exclusion_zones / pack3d._in_exc). None in v7.
     #   list of {name, libs: [packed library ids], lib_prefixes: [...], around: {libs: [...], lib_prefixes: [...]},
     #   r_nm}: copies of the matching packed species (volume and shell jobs) may not have their centre within r_nm of
@@ -158,7 +158,7 @@ B1_BENCHMARK = {
 
 # Next build (plan part C, 2026-12-03): ONE packer preset for both cells, `unified_v1` (PLANNING_NOTES 2026-12-03
 # DECISION lines). Refinement on: size-class rounds (6, equal_volume, alternating phase order) + targeted squeeze
-# (underfilled regions < 0.97, 4 rounds x 60 iterations, insert 0.15); thinning and the shell cap off (the requested
+# (underfilled regions < 0.97, 1 round x 60 iterations, insert 0.15); thinning and the shell cap off (the requested
 # copies are what is measured); the v10 try budgets (200 / 25; thin lumens x10 / x16) everywhere, per-region budgets
 # removed; 500 nm tiles (v10; yeast v9 used 200 nm); packing trees = the library's own trees (the unified library's
 # adaptive trees); requests: one stochastic rounding per (species, region) of the float pool table (round_species
@@ -166,15 +166,18 @@ B1_BENCHMARK = {
 # legacy_x5 methods are this same split; the cell keeps its request method key, which only decides where the
 # per-region totals come from). Cell keys (regions, halo, tiling selection, thin lumens, exclusion zones) stay cell config.
 # Final pack-time setting (DECISION Pedro 2026-12-03, pack_tests/tuning variant fine_cap + mass guard): squeeze
-# relaxation on a 3 nm grid (relax_fine, exact), no squeeze in a tile already placed >= 98% by mass, 600 s cap per tile,
-# squeeze result kept only if the tile's placed mass does not decrease (pack_tests/final_preset).
+# relaxation on a 3 nm grid (relax_fine, exact), no squeeze in a tile already placed >= 98% by mass, squeeze result kept
+# only if the tile's placed mass does not decrease (pack_tests/final_preset). The 600 s wall-clock cap (max_s) is
+# replaced by a fixed step budget, 1 round x 60 relaxation iterations per tile (2026-12-03; calibration on the 4 tuning
+# tiles, next_build_2026-12-03/wiring_test/squeeze_budget: squeeze 514 s PM 6177, 541 s mito 354, 973 s nucleolus 215
+# (reverted by the guard), no squeeze ER 2394; same result as fine_cap on 6177 / 215, 354 99.51% (final 99.63%)).
 UNIFIED_V1 = {
     "max_tries": 200, "give_up": 25, "thin_try_f": 10.0, "thin_giveup_f": 16.0, "budgets": {"per_region": None},
     "rounds": {"n": 6, "split": "equal_volume", "alternate": True},
     "thinning": dict(_TH_OFF, enabled=False),
     "shell_cap": {"enabled": False},
-    "squeeze": {"scope": "underfilled", "threshold": 0.97, "rounds": 4, "iterations": 60, "insert_frac": 0.15,
-                "grid_nm": 3.0, "skip_tile_fill": 0.98, "max_s": 600.0, "guard": "mass"},
+    "squeeze": {"scope": "underfilled", "threshold": 0.97, "rounds": 1, "iterations": 60, "insert_frac": 0.15,
+                "grid_nm": 3.0, "skip_tile_fill": 0.98, "guard": "mass"},
     "shapes": {"source": "library"},
     "tile_nm": 500.0,
     "requests": {"round_species": False},
@@ -362,7 +365,7 @@ def load(pc: dict, region_names=None) -> Switches:
         _err("squeeze.scope", f"'{sq['scope']}' not one of {list(SCOPES)}" + (f"; did you mean '{near[0]}'?" if near else ""))
     if not 0.0 < float(sq["threshold"]) <= 1.0:
         _err("squeeze.threshold", f"expected a fraction in (0, 1], got {sq['threshold']!r}")
-    for k in ("grid_nm", "skip_tile_fill", "max_s"):
+    for k in ("grid_nm", "skip_tile_fill"):
         if not isinstance(sq[k], (int, float)) or isinstance(sq[k], bool) or float(sq[k]) < 0:
             _err(f"squeeze.{k}", f"expected a number >= 0 (0 = off), got {sq[k]!r}")
         sq[k] = float(sq[k])

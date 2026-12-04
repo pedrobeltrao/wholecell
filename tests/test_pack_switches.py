@@ -57,8 +57,15 @@ def test_squeeze_guard():
     for p in switches.B1_BENCHMARK.values():
         assert switches.load(p, ["cytosol"]).squeeze["guard"] == "none"
     sq = switches.load(switches.effective({}, "unified_v1"), ["cytosol"]).squeeze
-    assert sq["guard"] == "mass" and sq["grid_nm"] == 3.0 and sq["skip_tile_fill"] == 0.98 and sq["max_s"] == 600.0
-    assert sq["scope"] == "underfilled" and sq["threshold"] == 0.97 and (sq["rounds"], sq["iterations"]) == (4, 60)
+    assert sq["guard"] == "mass" and sq["grid_nm"] == 3.0 and sq["skip_tile_fill"] == 0.98 and "max_s" not in sq
+    assert (sq["rounds"], sq["iterations"]) == (1, 60)        # fixed per-tile step budget (no wall-clock cap)
+    try:                                                    # the wall-clock cap is gone: an old key is rejected
+        switches.load({"squeeze": {"max_s": 600}})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("squeeze.max_s accepted")
+    assert sq["scope"] == "underfilled" and sq["threshold"] == 0.97 and (sq["rounds"], sq["iterations"]) == (1, 60)
     assert switches.load({"squeeze": {"guard": None}}).squeeze["guard"] == "none"
     try:
         switches.load({"squeeze": {"guard": "mas"}})
@@ -382,12 +389,12 @@ def test_squeeze():
                     np.zeros((0, 3)), np.zeros(0), cs, cs * 14, np.zeros(0, np.int64), np.zeros(0))
     assert keep.all(), f"{(~keep).sum()} squeezed molecules overlap or leave their region"
     print(f"  squeeze: RSA placed {placed.sum()}, after squeeze {pl2.sum()} of {jn.sum()}")
-    # pack.squeeze.grid_nm (relax_fine) and max_s (chunked relaxation): the same squeeze result as relax / one call
+    # pack.squeeze.grid_nm (relax_fine): the same squeeze result as relax
     t3, p3_, q3, pl3 = S.squeeze_tile(np.random.default_rng(5), T["lo"], T["size"], 40.0, cell, T["so"], T["STC"], T["STR"],
                                       T["BR"], reg.regmask(), jl, jr, jn, placed, types, pos, quat, vox_off, T["VOXP"], T["vox"],
-                                      np.zeros((0, 3)), np.zeros(0), np.ones(2, bool), 2, 30, 0.15, grid_nm=2.0, max_s=1e6)
+                                      np.zeros((0, 3)), np.zeros(0), np.ones(2, bool), 2, 30, 0.15, grid_nm=2.0)
     assert np.array_equal(pl3, pl2) and np.array_equal(t3, t2) and np.allclose(p3_, p2, atol=1e-4)
-    print(f"  squeeze grid_nm 2 + max_s: {pl3.sum()} copies (same as relax)")
+    print(f"  squeeze grid_nm 2: {pl3.sum()} copies (same as relax)")
 
 
 if __name__ == "__main__":

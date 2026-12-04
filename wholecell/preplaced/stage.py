@@ -18,6 +18,8 @@ Config:
                                     # a module file written by the serial pass (preplaced.serial.exports; B4)
       drops:                        # frozen drop lists (instances of one module displaced by a later one)
         - {target: chromatin, json: <legacy drop json: n, drop, why>}
+      consumed_as: {<library id>: {<species>: <copies per instance>}}   # next build: consumption of template
+                                    # instances booked on assembly species (consumed_as(); manifest step)
 Paths are config strings (placeholders resolved; frozen files are declared with checksums in frozen_inputs and
 verified by the `frozen` stage). `module:<name>` = the npz selected for that module; `build:<rel>` = a file of this
 build. Builders are registered `preplaced` components: build(geom, LIB, chrom, ing, ne_mesh, out_dir, seed, params).
@@ -225,6 +227,36 @@ def check_depends_on_geometry(cfg, bdir):
     return rows, bad
 
 
+def consumed_as(cfg, bdir, name, jpath):
+    """Consumption of a pre-placed module booked on the assembly species its instances stand for (next build,
+    2026-12-04). preplaced.consumed_as = {library id: {species: copies per instance}}: a module whose json `consumed`
+    names such a library id (a library TEMPLATE without a species row, e.g. the Pol II 6DRD / cohesin of the frozen
+    Jurkat chromatin) gets a build copy preplaced/<name>/consumption_as.json with those copies booked on the species
+    (the json the pack index reads); the original counts stay in `consumed_source`. Rule of the map: the assembly's
+    complex species of that complex, else one copy per protein chain of the template's structure on the subunit species.
+    Without preplaced.consumed_as (v10 / v9) or without such keys: the module json itself."""
+    cmap = (cfg.get("preplaced") or {}).get("consumed_as") or {}
+    if not cmap:
+        return jpath
+    j = json.load(open(jpath))
+    c = j.get("consumed") or {}
+    if not set(c) & set(cmap):
+        return jpath
+    out = {}
+    for k, v in c.items():
+        for sp, f in (cmap.get(k) or {k: 1}).items():
+            out[sp] = out.get(sp, 0) + v * f
+    j = dict(j, consumed=out, consumed_source=c, consumed_as={k: cmap[k] for k in c if k in cmap}, consumed_as_of=jpath)
+    p = os.path.join(bdir, "preplaced", name, "consumption_as.json")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + f".tmp{os.getpid()}"
+    json.dump(j, open(tmp, "w"), indent=1)
+    os.replace(tmp, p)
+    print(f"preplaced {name}: consumption of {sorted(set(c) & set(cmap))} booked on "
+          f"{sorted({s_ for k in c if k in cmap for s_ in cmap[k]})} ({p})", flush=True)
+    return p
+
+
 def _manifest(cfg, bdir):
     out = os.path.join(bdir, "preplaced", "preplaced_manifest.json")
     if os.path.exists(out):
@@ -241,7 +273,7 @@ def _manifest(cfg, bdir):
         s = selected(cfg, bdir, m["name"])
         e = dict(name=m["name"], npz=s["npz"], source=s.get("source", "frozen"), depends_on_geometry=deps[m["name"]])
         if s.get("json"):
-            e["json"] = s["json"]
+            e["json"] = consumed_as(cfg, bdir, m["name"], s["json"])
         if s.get("drop_npy"):
             e["drop_npy"] = s["drop_npy"]
         e["frozen_input"], e["checksum"] = by_path.get(s["npz"], (None, None))

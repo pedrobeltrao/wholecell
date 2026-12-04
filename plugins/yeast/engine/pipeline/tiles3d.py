@@ -6,7 +6,7 @@ import numpy as np
 import numba as nb
 import cell3d as c3
 
-TILE = 200.0
+TILE = float(__import__("os").environ.get("YC_TILE_NM", "200"))   # next build: YC_TILE_NM (wholecell plugins/yeast/bridge.py ENGINE_ENV)
 VOX = 4.0        # voxel size for region measures and placement seeds
 MESH_H = 8.0     # marching-cubes lattice
 from config import GDIR, NPROC
