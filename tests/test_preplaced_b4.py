@@ -192,7 +192,43 @@ def test_atp_rows():
     assert 'params.get("rim_sampling", "random")' in inspect.getsource(AD.place_lamellae)  # default: the B4 random sampling
 
 
+
+def test_atp_next_monomer_species():
+    """next build (2026-12-04): one dimer rule for both cells: params.monomer = the assembly's ATP synthase species;
+    yeast poses from the dimer template (template_poses: a subset of the structure, any frame, fitted without
+    correspondence; a different structure is rejected); no CPX-6151 default in the code"""
+    import inspect
+    import numpy as np
+    import yaml
+    from wholecell import config as C
+    from wholecell.preplaced.builders import atp_synthase_dimers as AD
+    from scipy.spatial.transform import Rotation
+    def atp(cell):
+        frag = yaml.safe_load(open(os.path.join(REPO, "config", "fragments", f"next_consumers_{cell}.yaml")))
+        return [b for b in frag["preplaced"]["serial"]["builders"] if b["builder"] == "core.atp_synthase_dimers"][0]["params"]
+    y, j = atp("yeast"), atp("jurkat")
+    assert y["monomer"] == "CPX_3281_Mitochondrial_proton_transportin" and y["dimer_template"] == "ATP_dimer"
+    assert j["monomer"] == "CPX-6151" and not j.get("dimer_template")
+    assert '"CPX-6151"' not in inspect.getsource(AD)
+    rng = np.random.default_rng(0)
+    S = rng.normal(size=(600, 3)) * np.array([3.0, 4.0, 9.0])          # an elongated "structure"
+    poses = [(Rotation.from_rotvec([0, 0.73, 0]).as_matrix(), np.array([5.0, 0, 1])),
+             (Rotation.from_rotvec([0, -0.73, np.pi]).as_matrix(), np.array([-5.0, 0, 1]))]
+    T = np.concatenate([S @ R.T + t for R, t in poses])                 # template: two copies of the full structure
+    Rm, tm = Rotation.from_rotvec([0.3, -1.1, 2.0]).as_matrix(), np.array([7.0, -3.0, 2.0])
+    keep = rng.random(len(S)) < 0.9
+    L = (S[keep] - tm) @ Rm                                             # the monomer entry: a subset, another frame
+    got, info = AD.template_poses(L, T, log=lambda *a: None)
+    for (R, t), (R0, t0) in zip(got, poses):
+        assert np.allclose(L @ R.T + t, S[keep] @ R0.T + t0, atol=1e-6)
+    try:
+        AD.template_poses(rng.normal(size=(500, 3)) * 5, T, log=lambda *a: None)
+        raise AssertionError("a different structure must not fit the template")
+    except RuntimeError:
+        pass
+
+
 if __name__ == "__main__":
     for t in (test_kernels, test_priors, test_table, test_subset, test_registry, test_linker, test_walk_option, test_frozen_drops,
-              test_j5_classes, test_atp_rows):
+              test_j5_classes, test_atp_rows, test_atp_next_monomer_species):
         t(); print("ok", t.__name__)

@@ -1,0 +1,57 @@
+{
+ "file": "nucleosome_frame_reference.npz",
+ "species": "nucleosome",
+ "entry": "1id3",
+ "ref_residues": 765,
+ "frame": "v9 engine library nucleosome (1ID3 beads - mean): the frame the yeast chromatin builders were written for",
+ "method": "library entry residues (source frame) -> reference structure by C-alphas of the named chain pairs (sequence-aligned identical residues, Kabsch), minus the mean of the reference structure's beads (CA / P or C4')",
+ "chain_pairs": [
+  {
+   "a": "A",
+   "b": "A",
+   "pairs": 97
+  },
+  {
+   "a": "B",
+   "b": "B",
+   "pairs": 79
+  },
+  {
+   "a": "C",
+   "b": "C",
+   "pairs": 110
+  },
+  {
+   "a": "D",
+   "b": "D",
+   "pairs": 93
+  },
+  {
+   "a": "E",
+   "b": "E",
+   "pairs": 97
+  },
+  {
+   "a": "F",
+   "b": "F",
+   "pairs": 85
+  },
+  {
+   "a": "G",
+   "b": "G",
+   "pairs": 108
+  },
+  {
+   "a": "H",
+   "b": "H",
+   "pairs": 96
+  }
+ ],
+ "ca_rms_nm": 0.0,
+ "ca_pairs": 765,
+ "inputs": {
+  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/r3_lib/pre_yeast/library/packed/library",
+  "cif_entry": "/cluster/project/beltrao/gmagnus/yeast_cell_model/yeast_cell_viewer/yeast_cell_dev_bundle/work/pdb/1ID3-assembly1.cif.gz",
+  "cif_ref": "/cluster/project/beltrao/gmagnus/yeast_cell_model/yeast_cell_viewer/yeast_cell_dev_bundle/work/pdb/1ID3-assembly1.cif.gz"
+ }
+}

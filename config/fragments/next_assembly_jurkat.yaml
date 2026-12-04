@@ -20,15 +20,6 @@ frozen_inputs:
     kind: annotation
     url: "https://rest.uniprot.org/uniprotkb/stream?query=(organism_id:<taxon>) AND (encoded_in:mitochondrion)"
     version: "UniProt (fetched 2026-12-03)"
-  next_afdb_human_tar:
-    path: "{data_root}/data/inputs_cache/afdb_v6/UP000005640_9606_HUMAN_v6.tar"
-    md5: 5bc6bf3812832ceb6fe8f7c9d64fd6be
-    why: "AlphaFold DB v6 human proteome (TM grafting onto PDB assemblies in the structure hook; = nx_afdb_human_tar)"
-    kind: structures
-  next_afdb_human_tar_index:
-    path: "{data_root}/data/derived/afdb_human_tar_index.json"
-    md5: dd08f3c8aed436b0ca593a368b9f3b7f
-    why: "accession -> (offset, size) of the F1 model"
   next_pdb_resolu:
     path: "{data_root}/data/inputs_cache/pdb_resolu_2026-12-03/resolu.idx"
     md5: f90d67eb6a7cf43995a44575564b2284
@@ -74,7 +65,9 @@ inventory:
       structures:                        # core structure hook (part B, wholecell/library/hook.py): membrane orientability
         features: next_uniprot_features_human_v2
         afdb_dimer_dirs: [lib_afdb_complex_models, nx_afdb_complex_models_2026_12_03]
-        # no afdb_tar: no TM grafting (v8, Pedro 2026-12-04: PDB entries need >= 50% of their TM residues resolved)
+        # no afdb_tar / afdb_tar_index (and no AFDB proteome frozen inputs here): no TM grafting (v8, Pedro 2026-12-04:
+        # PDB entries need >= 50% of their TM residues resolved; a species whose structure cannot be oriented falls to
+        # the next candidate in the assembly)
         pdb_dir: inv_pdb_assemblies
         sifts: inv_sifts
         out: build:inventory/assembly/structures

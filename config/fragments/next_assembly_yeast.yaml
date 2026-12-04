@@ -20,15 +20,6 @@ frozen_inputs:
     kind: annotation
     url: "https://rest.uniprot.org/uniprotkb/stream?query=(organism_id:<taxon>) AND (encoded_in:mitochondrion)"
     version: "UniProt (fetched 2026-12-03)"
-  next_afdb_yeast_tar:
-    path: "{data_root}/data/inputs_cache/afdb_v6/UP000002311_559292_YEAST_v6.tar"
-    md5: ce6128f5839d98b3a98bf1e7e0a00dab
-    why: "AlphaFold DB v6 yeast proteome (TM grafting onto PDB assemblies in the structure hook; = nx_afdb_yeast_tar)"
-    kind: structures
-  next_afdb_yeast_tar_index:
-    path: "{data_root}/data/inputs_cache/afdb_v6/afdb_yeast_v6_tar_index.json"
-    md5: 039fbeab82f35b6d3be2a8ac20287c11
-    why: "accession -> (offset, size) of the F1 model"
   next_uniprot_features_yeast:
     path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_yeast_features.tsv.gz"
     md5: 74697a7ec688a7009b2e9b7c2a76a2a4
@@ -98,7 +89,9 @@ inventory:
         afdb_dimer_dirs: [nx_yeast_afdb_homodimers, nx_yeast_afdb_heterodimers]
         pdb_dir: yeast_pdb_cache
         pdb_dirs_extra: [next_yeast_pdb_extra, next_yeast_pdb_homo]
-        # no afdb_tar: no TM grafting (v8, Pedro 2026-12-04: PDB entries need >= 50% of their TM residues resolved)
+        # no afdb_tar / afdb_tar_index (and no AFDB proteome frozen inputs here): no TM grafting (v8, Pedro 2026-12-04:
+        # PDB entries need >= 50% of their TM residues resolved; a species whose structure cannot be oriented falls to
+        # the next candidate in the assembly)
         sifts: next_sifts
         out: build:inventory/assembly/structures
       afdb_model_inputs: [nx_yeast_afdb_homodimers, nx_yeast_afdb_heterodimers]   # md5 manifests (as the library)

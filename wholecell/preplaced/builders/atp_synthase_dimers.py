@@ -7,6 +7,11 @@
 # the yeast values as defaults (config/cells/yeast.yaml unchanged).
 # Changed (B4 J6 fix, 2026-11-18): lamellae rim_sampling `rows` (dense rim lines, tilt about the rim tangent, faster site
 # kernel with the same test); the default `random` and the yeast prims path are unchanged.
+# Changed (next build, 2026-12-04): one dimer rule for both cells: params.monomer = the assembly's ATP synthase species
+# (Jurkat machine CPX-6151 = 8H9S; yeast Complex Portal CPX_3281_Mitochondrial_proton_transportin = 8F39), the dimer =
+# two copies of it (monomer_dimer), posed on a dimer template made of copies of the same structure when one exists
+# (params.dimer_template; yeast ATP_dimer = 8F39 on 4B2Q: template_poses) or else by dimer_model (Jurkat). The yeast
+# prims path with params.monomer exports monomer instances; without it (v9 config) it is unchanged. No CPX-6151 default.
 """ATP synthase dimer rows on the cristae rims (serial pre-placed builder `core.atp_synthase_dimers`).
 
 Dimers sit on the rim of a crista, one every SPACING nm along it, ridge along the rim tangent: library x -> crista
@@ -186,17 +191,26 @@ def _make_clear(K):
 
 
 def place_prims(ctx, n_max, seed, params, log=print):
-    """yeast: rows on the rims of the crista prims (= atp_dimers.place; seed = the resolved integer)"""
+    """yeast: rows on the rims of the crista prims (= atp_dimers.place; seed = the resolved integer).
+    v9 (no params.monomer): the dimer is the library type params.lib_id (ATP_dimer), one instance per dimer.
+    params.monomer (next build): the dimer is two copies of the monomer species posed by monomer_dimer (template or
+    model); exported as monomer instances (pre atp_pos / atp_q / li_atp = the monomer; atp_dimer_pos / atp_dimer_q)"""
     from scipy.spatial.transform import Rotation
     K, cell, lp = ctx.K, ctx.cell, ctx.lp
     p3, c3 = K.p3, K.c3
-    lib_id = params.get("lib_id", LIB_ID)
     spacing, tm_tol, max_in = float(params.get("spacing_nm", SPACING)), float(params.get("tm_tol_nm", TM_TOL)), float(params.get("max_in_membrane", MAX_IN_MEMBRANE))
     site_ok = kern.factory("atp_synthase.site_ok", K, _make_site_ok)
+    mono = params.get("monomer")
+    lib_id = mono or params.get("lib_id", LIB_ID)
     li = int(np.where(lp["ids"] == lib_id)[0][0])
     s0, s1 = lp["st_off"][li], lp["st_off"][li + 1]
     stc, str_ = lp["STC"][s0:s1], lp["STR"][s0:s1]
-    z = access.load(ctx.lib_path(lib_id)); B = z["beads"].astype(np.float64); tm = z["tm"].astype(bool)
+    z = access.load(ctx.lib_path(lib_id)); B = z["beads"].astype(np.float64)
+    if mono:
+        poses, dinfo, B, tm, stc, str_ = monomer_dimer(ctx, B, np.asarray(stc, np.float64), np.asarray(str_, np.float64),
+                                                       params, log=log)
+    else:
+        tm = z["tm"].astype(bool)
     G = cell.G; glo = np.full(3, -G[0] - 10.0); ghi = -glo
     a = cell.args(glo, ghi, margin=50.0)
     cap = int(n_max * len(str_) * 1.1) + 1000
@@ -205,7 +219,7 @@ def place_prims(ctx, n_max, seed, params, log=print):
     out = np.zeros(K.nmem); M = np.empty((3, 3)); P = np.empty((len(stc), 3))
     cr = [i for i, c in enumerate(cell.PC) if c == c3.C_CRISTA]
     rng.shuffle(cr)
-    pos, quat, n_try = [], [], 0
+    pos, quat, mats, n_try = [], [], [], 0
     bmax = float(np.linalg.norm(B, axis=1).max())
     for i in cr:
         if len(pos) >= n_max:
@@ -231,9 +245,12 @@ def place_prims(ctx, n_max, seed, params, log=print):
             if p3.g_overlap(glo, H, *grid[:6], P, str_, p3.TOL):
                 continue
             p3.g_insert(glo, H, *grid, P, str_)
-            pos.append(centre); quat.append(qq)
+            pos.append(centre); quat.append(qq); mats.append(Rm.copy())
     log(f"ATP synthase dimers: {len(pos)} on cristae rims ({len(pos) / max(n_try, 1):.0%} of {n_try} rim sites tried; "
         f"{2 * len(pos)} monomers of {2 * n_max})")
+    if mono:                                  # monomer instances of the species (two per dimer)
+        f = _finish(pos, mats, poses, stc, str_, dinfo)
+        return dict(atp_pos=f["pos"], atp_q=f["quat"], li_atp=li, atp_dimer_pos=f["dimer_pos"], atp_dimer_q=f["dimer_q"])
     return dict(atp_pos=np.array(pos, np.float32).reshape(-1, 3), atp_q=np.array(quat, np.float32).reshape(-1, 4), li_atp=li)
 
 
@@ -246,6 +263,91 @@ def _rot_y(a):
 def _rot_z(a):
     c, s = np.cos(a), np.sin(a)
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
+
+
+def _kabsch(P, Q):
+    pc, qc = P.mean(0), Q.mean(0); U, S, Vt = np.linalg.svd((P - pc).T @ (Q - qc))
+    d = np.sign(np.linalg.det(Vt.T @ U.T)); R = Vt.T @ np.diag([1, 1, d]) @ U.T
+    return R, qc - R @ pc
+
+
+def _icp(P, Q, R, t, rounds=40):
+    """rigid fit of the points P onto the point cloud Q (no correspondence: nearest neighbours, trimmed) -> R, t, median
+    nearest-neighbour deviation"""
+    from scipy.spatial import cKDTree
+    T = cKDTree(Q)
+    for _ in range(rounds):
+        d, j = T.query(P @ R.T + t)
+        m = d <= max(np.percentile(d, 80), 0.3)
+        R, t = _kabsch(P[m], Q[j[m]])
+    d, _ = T.query(P @ R.T + t)
+    return R, t, float(np.median(d))
+
+
+def _rot_to(a, b):
+    """rotation matrix turning unit vector a onto unit vector b"""
+    v, c = np.cross(a, b), float(a @ b)
+    if np.linalg.norm(v) < 1e-9:
+        if c > 0:
+            return np.eye(3)
+        p = np.cross(a, [1.0, 0, 0] if abs(a[0]) < 0.9 else [0, 1.0, 0]); p /= np.linalg.norm(p)
+        return 2 * np.outer(p, p) - np.eye(3)
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + K + K @ K / (1 + c)
+
+
+def template_poses(L, T, n_parts=2, tol_nm=0.05, log=print):
+    """monomer poses in a dimer TEMPLATE whose beads are n_parts equal copies of one structure of the complex (yeast
+    ATP_dimer: two copies of the 8F39 monomer on 4B2Q, Davies et al. 2012): the monomer beads L (from the same deposited
+    structure, any subset of its residues, any frame) are fitted onto copy 0 without correspondence (ICP from 2 x 24
+    starts: largest principal axes matched, both signs, 15-degree turns about it); copy k = Kabsch of copy 0 onto copy k
+    (exact, same bead order). Raises when the fit's median nearest-bead deviation is above tol_nm (not the same
+    structure). Returns [(R_k, t_k)] (monomer frame -> template frame), info"""
+    n = len(T) // n_parts
+    if n * n_parts != len(T):
+        raise ValueError(f"dimer template: {len(T)} beads are not {n_parts} equal copies")
+    parts = [T[k * n:(k + 1) * n] for k in range(n_parts)]
+    def axis(X):
+        w, v = np.linalg.eigh(np.cov((X - X.mean(0)).T))
+        return v[:, -1]
+    a_l, a_t = axis(L), axis(parts[0])
+    from scipy.spatial.transform import Rotation
+    best = None
+    for sgn in (1.0, -1.0):
+        R0 = _rot_to(a_l, sgn * a_t)
+        for ang in np.radians(np.arange(0.0, 360.0, 15.0)):
+            R = Rotation.from_rotvec(a_t * ang).as_matrix() @ R0
+            r = _icp(L, parts[0], R, parts[0].mean(0) - R @ L.mean(0))
+            if best is None or r[2] < best[2]:
+                best = r
+    R0, t0, dev = best
+    if dev > tol_nm:
+        raise RuntimeError(f"ATP synthase dimer template: the monomer entry does not fit the template copy (median "
+                           f"nearest-bead deviation {dev:.3f} nm > {tol_nm}); the template is not made of this structure")
+    poses = [(R0, t0)]
+    for k in range(1, n_parts):
+        Rc, tc = _kabsch(parts[0], parts[k])
+        poses.append((Rc @ R0, Rc @ t0 + tc))
+    info = dict(pose_source="template", template_fit_median_dev_nm=round(dev, 4), template_copies=n_parts)
+    log(f"ATP synthase dimer from the template: {info}")
+    return poses, info
+
+
+def monomer_dimer(ctx, L, stc0, str0, params, log=print):
+    """the dimer of two copies of the monomer species (beads L, sphere tree stc0 / str0, library frame: membrane mid-plane
+    z = 0): poses from params.dimer_template (a library template of the dimer, template_poses) or else from dimer_model;
+    transmembrane beads = the membrane slab of the monomer frame (|z| < params.tm_slab_nm). Returns poses, info, dimer
+    beads, TM flags, dimer tree (centres, radii)"""
+    tm = np.abs(L[:, 2]) < float(params.get("tm_slab_nm", 2.0))
+    if params.get("dimer_template"):
+        T = access.load(ctx.lib_path(params["dimer_template"]))["beads"].astype(np.float64)
+        poses, info = template_poses(L, T, tol_nm=float(params.get("template_tol_nm", 0.05)), log=log)
+        info["dimer_template"] = params["dimer_template"]
+    else:
+        poses, info = dimer_model(L, tm, params, log=log)
+    B = np.concatenate([L @ R.T + t for R, t in poses]); TM = np.concatenate([tm] * len(poses))
+    stc = np.concatenate([stc0 @ R.T + t for R, t in poses]); str_ = np.concatenate([str0] * len(poses))
+    return poses, info, B, TM, stc, str_
 
 
 def dimer_model(L, tm, params, log=print):
@@ -523,13 +625,11 @@ def place_lamellae(ctx, n_max, seed, params, log=print, cells=None):
     K, cell = ctx.K, ctx.cell
     p3 = K.p3
     rng = np.random.default_rng(seed)
-    mono = params.get("monomer", "CPX-6151")
+    mono = params["monomer"]                 # the assembly's ATP synthase species (Jurkat CPX-6151)
     z = access.load(ctx.lib_path(mono)); L = z["beads"].astype(np.float64)
     tm = np.abs(L[:, 2]) < float(params.get("tm_slab_nm", 2.0))      # TM residues: the membrane slab of the library frame
-    poses, dinfo = dimer_model(L, tm, params, log=log)
-    B = np.concatenate([L @ R.T + t for R, t in poses]); TM = np.r_[tm, tm]
-    stc0, str0 = z["st_c"].astype(np.float64), z["st_r"].astype(np.float64)
-    stc = np.concatenate([stc0 @ R.T + t for R, t in poses]); str_ = np.r_[str0, str0]
+    poses, dinfo, B, TM, stc, str_ = monomer_dimer(ctx, L, z["st_c"].astype(np.float64), z["st_r"].astype(np.float64),
+                                                   params, log=log)
     spacing, tm_tol, max_in = float(params.get("spacing_nm", SPACING)), float(params.get("tm_tol_nm", TM_TOL)), float(params.get("max_in_membrane", MAX_IN_MEMBRANE))
     site_ok = kern.factory("atp_synthase.site_ok", K, _make_site_ok)
     rhos = [float(r) for r in params.get("rho_nm", [6.5, 4.5, 8.5, 2.5, 10.5])]
@@ -730,17 +830,20 @@ def placed_guard(n_placed, n_max, info, params, log=print):
 def build(ctx, params):
     exp3 = ctx.exp3
     rims = params.get("rims", "prims")
-    if rims == "prims":                      # yeast
+    if rims == "prims":                      # yeast (v9: monomer pool of the v9 species MONOMER, dimer type ATP_dimer)
         mono = params.get("monomer", MONOMER)
         im = (exp3.ing_id == mono) & (exp3.region == params.get("region", "mem_MITO_IM"))
         dim = place_prims(ctx, int(exp3.loc[im, "expected"].sum() // 2), ctx.seed(params.get("seed", 7)), params, log=ctx.log)
         ctx.pre.update(dim)
-        ctx.consume([mono], 2 * len(dim["atp_pos"]))
+        n_mono = len(dim["atp_pos"]) if "atp_dimer_pos" in dim else 2 * len(dim["atp_pos"])   # monomer / dimer instances
+        ctx.consume([mono], n_mono)
         return
     if rims != "lamellae":
         raise ValueError(f"core.atp_synthase_dimers: rims {rims!r} (prims | lamellae)")
     from wholecell.preplaced.context import add_group
-    mono = params.get("monomer", "CPX-6151")
+    if not params.get("monomer"):
+        raise ValueError("core.atp_synthase_dimers (lamellae): params.monomer = the assembly's ATP synthase species")
+    mono = params["monomer"]
     rows = exp3.ing_id == mono
     if params.get("region"):
         rows &= exp3.region == params["region"]

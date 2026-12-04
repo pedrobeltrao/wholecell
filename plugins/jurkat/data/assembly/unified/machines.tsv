@@ -3,15 +3,18 @@
 # (the whole listed assembly is one particle); label = the entry title. copies: copies_rule (median rule) | hook:<name> |
 # count:<n> (geometry counts). comp_weights = where the machine is (as the v10 curated table: NPC, nucleosome, 80S); blank =
 # the mass-weighted subunit weights. Ids = Complex Portal ids where one exists (the localisation rule sets find them).
-machine	pdb	copies	comp_weights	membrane	reason
-NUCLEOSOME	8guk	hook:jurkat_nucleosome_count	{"nucleus": 1.0}		human nucleosome core particle (8GUK, free form; canonical H2A/H2B/H3.1/H4; histone genes pooled by paralog_families.tsv); copies = nucleosomes of the placed genome-mapped chromatin (n_nucleosomes)
-NPC	7r5k	count:2696	{"nuclear_envelope": 1.0}	NE	human NPC (7R5K assembly 1 = one pore, Mosalaganti 2022); 2,696 pores = 11 NPC/um2 (Otsuka 2016) x 245.1 um2 NE midsurface (B4 J1)
-RIBO80S	8yoo	copies_rule	{"cytosol": 1.0}		human 80S ribosome (8YOO, 2.0 A; 6QZP was not used: SIFTS maps its uL16 chain to the testis paralog RPL10L, not expressed)
-CPX-5993	8cvt	copies_rule			26S proteasome, 19S-20S single-capped (8CVT; 9BV3, chosen by the PDB rule in assembly_v4, carries the substrate adaptor midnolin)
-CPX-6030	7nvl	copies_rule			TRiC/CCT (structure the PDB rule chose for CPX-6030 in assembly_v4)
-CPX-7481	9ehz	copies_rule			RNA polymerase II (structure the PDB rule chose for CPX-7481 in assembly_v4)
-CPX-2386	7ob9	copies_rule			RNA polymerase I (structure the PDB rule chose for CPX-2386 in assembly_v4)
-CPX-2393	7ae1	copies_rule			RNA polymerase III (structure the PDB rule chose for CPX-2393 in assembly_v4)
-CPX-2470	6wm2	copies_rule			V-ATPase (structure the PDB rule chose for CPX-2470 in assembly_v4)
-CPX-6482	9bbc	copies_rule			TCR-CD3 (9BBC; 6JXR was not used: SIFTS maps its beta chain to P0DSE2, a clonotype entry not in the inventory)
-CPX-6151	8h9s	copies_rule			mitochondrial ATP synthase (8H9S); a listed machine because Complex Portal CPX-6151 lists both subunit g paralogs (ATP5MG and the not-expressed ATP5MGL); 8H9S maps g to ATP5MG
+# keep_nucleic (2026-12-04): nucleic-acid chains of the assembly file kept besides the RNA rule's (machines keep every RNA
+# chain but tRNA / mRNA / spacers; DNA only when listed here): the nucleosome's DNA I,J (147 bp wrap; the frozen chromatin
+# and the v10 entry 1KX5 carry it). Their nucleotides add to the species mass (330 Da per nt).
+machine	pdb	copies	comp_weights	membrane	reason	keep_nucleic
+NUCLEOSOME	8guk	hook:jurkat_nucleosome_count	{"nucleus": 1.0}		human nucleosome core particle (8GUK, free form; canonical H2A/H2B/H3.1/H4; histone genes pooled by paralog_families.tsv); copies = nucleosomes of the placed genome-mapped chromatin (n_nucleosomes)	I,J
+NPC	7r5k	count:2696	{"nuclear_envelope": 1.0}	NE	human NPC (7R5K assembly 1 = one pore, Mosalaganti 2022); 2,696 pores = 11 NPC/um2 (Otsuka 2016) x 245.1 um2 NE midsurface (B4 J1)	
+RIBO80S	8yoo	copies_rule	{"cytosol": 1.0}		human 80S ribosome (8YOO, 2.0 A; 6QZP was not used: SIFTS maps its uL16 chain to the testis paralog RPL10L, not expressed)	
+CPX-5993	8cvt	copies_rule			26S proteasome, 19S-20S single-capped (8CVT; 9BV3, chosen by the PDB rule in assembly_v4, carries the substrate adaptor midnolin)	
+CPX-6030	7nvl	copies_rule			TRiC/CCT (structure the PDB rule chose for CPX-6030 in assembly_v4)	
+CPX-7481	9ehz	copies_rule			RNA polymerase II (structure the PDB rule chose for CPX-7481 in assembly_v4)	
+CPX-2386	7ob9	copies_rule			RNA polymerase I (structure the PDB rule chose for CPX-2386 in assembly_v4)	
+CPX-2393	7ae1	copies_rule			RNA polymerase III (structure the PDB rule chose for CPX-2393 in assembly_v4)	
+CPX-2470	6wm2	copies_rule			V-ATPase (structure the PDB rule chose for CPX-2470 in assembly_v4)	
+CPX-6482	9bbc	copies_rule			TCR-CD3 (9BBC; 6JXR was not used: SIFTS maps its beta chain to P0DSE2, a clonotype entry not in the inventory)	
+CPX-6151	8h9s	copies_rule			mitochondrial ATP synthase (8H9S); a listed machine because Complex Portal CPX-6151 lists both subunit g paralogs (ATP5MG and the not-expressed ATP5MGL); 8H9S maps g to ATP5MG	

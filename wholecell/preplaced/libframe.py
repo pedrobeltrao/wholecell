@@ -29,9 +29,13 @@ quantity by one rule:
   Pol I frame       (yeast rDNA builder) the same rule with a reference file of the DNA axis / RNA exit of the
                     elongation complex 5M3F in the 4C2M frame (polymerase_frame): the vendored rdna.pol_frame asserted
                     that the library PolI entry IS 4C2M (v9); the v5 PolI is 4C3I.
-  nucleosome        no side file in the builders (the yeast fibre walk uses the entry's sphere tree only; Jurkat places
-                    no nucleosomes). The frozen Jurkat chromatin was built with the v10 entry (1KX5 with DNA); its
-                    instances are not re-oriented here (open item of the next build).
+  nucleosome        no side file in the builders. 2026-12-04: the library stores the nucleosome (with its DNA, machines.tsv
+                    keep_nucleic I,J) in the frame of the old entry its consumers were oriented with (library.unified
+                    .frames, wholecell/library/unified.py fit_reference): Jurkat 8GUK in the v10 1KX5 frame of the frozen
+                    chromatin's 28M instances, yeast 1ID3 in the v9 frame (1ID3 beads - mean). Reference files made once
+                    by make_frame_reference (8GUK -> 1KX5 by the histone C-alphas of chains A-H paired by name).
+  RAC template      (yeast ribosome_80S_RAC) library.unified.composites: the ribosome_80S entry + the v9 RAC beads in the
+                    4V88 frame (make_composite_reference), carried onto the entry by the same 4V88 C-alphas.
 
 Reference files (+ .json provenance), written once (`python -m wholecell.preplaced.libframe ribosome-ref ... |
 polymerase-ref ...`; inputs: the v9 yeast caches / vendored pol_frame results, the assembly files, the v5 entries):
@@ -39,6 +43,9 @@ polymerase-ref ...`; inputs: the v9 yeast caches / vendored pol_frame results, t
   plugins/jurkat/preplaced/data/RIBO80S_reference.npz       8YOO coordinates (rRNA superposition 4V88 -> 8YOO)
   plugins/yeast/preplaced/data/PolI_reference.npz           4C3I coordinates (C-alpha superposition 4C2M -> 4C3I)
   plugins/yeast/preplaced/data/PolII_reference.npz          1WCM coordinates
+  plugins/jurkat/preplaced/data/NUCLEOSOME_frame_reference.npz  8GUK C-alphas in the v10 1KX5 frame (library frames)
+  plugins/yeast/preplaced/data/nucleosome_frame_reference.npz   1ID3 C-alphas in the v9 frame (library frames)
+  plugins/yeast/preplaced/data/ribosome_80S_RAC_reference.npz   RAC beads + 4V88 C-alphas (library composites)
 A reference only needs re-making when the entry's structure changes to one that shares fewer than 100 residues
 (UniProt accession + number) with it; frame changes of the library builder need nothing.
 """
@@ -405,6 +412,83 @@ def make_ribosome_reference_transfer(ref_in, cif_from, cif_to, packed_prefix, sp
                "phosphates paired by sequence alignment (identical aligned nucleotides), trimmed Kabsch",
         rrna_chains=rows, rrna_median_dev_nm=round(med, 3), rrna_kept_fraction=round(kept, 3),
         inputs=dict(reference=ref_in, cif_from=cif_from, cif_to=cif_to, library=packed_prefix)))
+
+
+# ------------------------------------------------------------------ library frame / composite references (one-off)
+def _entry_source_residues(E, accs):
+    """explicit protein residues of a library entry keyed by (accession, copy, residue) with their positions in the
+    entry's SOURCE structure frame (frame_R / frame_t inverted) -> acc, copy, resnum, X"""
+    from wholecell.library.unified import entry_keys
+    keys = entry_keys(E, accs)
+    ks = sorted(keys, key=lambda k: keys[k])
+    idx = np.array([keys[k] for k in ks], np.int64)
+    R, t = np.asarray(E["frame_R"], np.float64), np.asarray(E["frame_t"], np.float64)
+    X = (np.asarray(E["beads"], np.float64)[idx] - t) @ R           # entry = X R^T + t
+    return (np.array([k[0] for k in ks]), np.array([k[1] for k in ks], np.int32), np.array([k[2] for k in ks], np.int32), X)
+
+
+def named_chain_superposition(st_a, st_b, pairs):
+    """structure a -> b (nm) by C-alphas of the named chain pairs [(chain a, chain b)] paired by sequence alignment
+    (identical aligned residues), plain Kabsch (no trimming: the deviation is reported) -> R, t, rms, n, rows"""
+    ca, cb = _prot_chains(st_a), _prot_chains(st_b)
+    P, Q, rows = [], [], []
+    for a, b in pairs:
+        pr = _aligned_pairs(ca[a][0], cb[b][0])
+        I, J = np.array(pr).T
+        P.append(ca[a][1][I]); Q.append(cb[b][1][J]); rows.append(dict(a=a, b=b, pairs=len(pr)))
+    P, Q = np.vstack(P), np.vstack(Q)
+    R, t = kabsch(P, Q)
+    rms = float(np.sqrt(((P @ R.T + t - Q) ** 2).sum(1).mean()))
+    return R, t, rms, len(P), rows
+
+
+def make_frame_reference(packed_prefix, species, cif_entry, cif_ref, pairs, out, frame_note):
+    """library.unified.frames reference: the C-alphas of the library entry `species` (built from cif_entry) in the frame
+    of an old library entry = the beads of cif_ref minus their mean (the v10 / v9 curated-entry convention; e.g. v10
+    NUCLEOSOME = 1KX5 beads - mean), by the C-alpha superposition of the named chain pairs (cif_entry chain, cif_ref
+    chain), sequence-aligned identical residues. Keys (accession, copy, residue) of the entry (unified.entry_keys)."""
+    import gemmi
+    P = access.packed(packed_prefix)
+    eid = P.resolve(species)
+    E = access.Entry(P, eid); accs = list(access.chain_accs(access.ref(packed_prefix, eid)))
+    acc, cp, rn, X = _entry_source_residues(E, accs)
+    sa = gemmi.read_structure(cif_entry); sa.remove_ligands_and_waters()
+    sb, xb = _cif_beads(cif_ref)
+    R, t, rms, n, rows = named_chain_superposition(sa, sb, pairs)
+    off = xb.mean(0)
+    Y = X @ R.T + t - off
+    np.savez(out, ref_acc=acc, ref_copy=cp, ref_resnum=rn, ref_xyz=Y.astype(np.float32),
+             ref_structure=np.array(os.path.basename(cif_entry).split("-")[0].upper()))
+    info = dict(file=os.path.basename(out), species=species, entry=eid, ref_residues=int(len(acc)),
+                frame=frame_note, method="library entry residues (source frame) -> reference structure by C-alphas of the "
+                "named chain pairs (sequence-aligned identical residues, Kabsch), minus the mean of the reference structure's "
+                "beads (CA / P or C4')", chain_pairs=rows, ca_rms_nm=round(rms, 3), ca_pairs=n,
+                inputs=dict(library=packed_prefix, cif_entry=cif_entry, cif_ref=cif_ref))
+    json.dump(info, open(out[:-4] + ".json", "w"), indent=1)
+    return info
+
+
+def make_composite_reference(v9_template, v9_base, cif_base, ribo_reference, out, note):
+    """library.unified.composites reference: the beads a v9 template adds to its base entry (template beads after the
+    base's; v9 frame = cif_base beads - their mean) in the cif_base frame, with the reference residues (ref_*) of
+    ribo_reference (the same structure's C-alphas keyed by (accession, residue))"""
+    t = np.load(v9_template); b = np.load(v9_base)
+    n0 = len(b["beads"])
+    if np.abs(t["beads"][:n0] - b["beads"]).max() > 1e-4:
+        raise ValueError("template does not start with the base beads")
+    _, xs = _cif_beads(cif_base)
+    off = xs.mean(0)
+    if np.abs(b["beads"] - (xs - off)).max() > 1e-3:
+        raise ValueError(f"{v9_base} is not {cif_base} beads - mean")
+    z = np.load(ribo_reference)
+    add = t["beads"][n0:].astype(np.float64) + off
+    np.savez(out, add_xyz=add.astype(np.float32), add_kind=t["kind"][n0:].astype(np.int8), ref_acc=z["ref_acc"],
+             ref_resnum=z["ref_resnum"], ref_xyz=z["ref_xyz"], ref_structure=z["ref_structure"])
+    info = dict(file=os.path.basename(out), added_beads=int(len(add)), ref_residues=int(len(z["ref_acc"])),
+                ref_structure=str(z["ref_structure"]), note=note,
+                inputs=dict(v9_template=v9_template, v9_base=v9_base, cif_base=cif_base, ribo_reference=ribo_reference))
+    json.dump(info, open(out[:-4] + ".json", "w"), indent=1)
+    return info
 
 
 if __name__ == "__main__":                      # one-off: python -m wholecell.preplaced.libframe ribosome-ref <...>

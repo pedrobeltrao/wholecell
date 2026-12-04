@@ -18,7 +18,11 @@
                              residues of the mature UniProt sequence not observed = one 1.5x blob per segment, anchored
                              like AF blobs (terminal: adjacent residue; internal: midpoint of the flanks); tag and signal
                              peptide make no blob; mass = mature mass; missing_blobs off = observed residues only;
-                             observed residues inside a cleaved peptide are kept (no cleavage of deposited residues)
+                             observed residues inside a cleaved peptide are kept (no cleavage of deposited residues);
+                             no_blob ranges: their unobserved residues get no blob (n_unbuilt)
+  test_frames_and_composites library.unified.frames: an entry moved exactly onto reference residues keyed by (accession,
+                             copy, residue) (copy rank tells two chains of one protein apart; a mismatched reference is
+                             refused); composites: base entry + reference beads carried into its frame, base beads first
   test_no_graft_no_rescue    no TM grafting / slab rescue in unified_v1; two parallel TM layers (gap junction) are not
                              one slab (rejected), one layer is
   test_access_packed         wholecell.library.access: packed library of a build (manifest of packed references, species
@@ -256,6 +260,54 @@ def test_pdb_missing_blobs():
     assert abs(m2["mass_kda"] - U.res_mass(useq[50:]) / 1e3) < 1e-3
     f3 = dict(f, cleaved=[("PROPEP", 1, 100)])            # all observed: the chain is kept whole (no 'no_residues')
     assert U.assemble([U.prepare_chain(chs[0], f3, af=False)], "pdb:9zzz")[0]["meta"]["n_explicit"] == 25
+    # no_blobs (library.unified.no_blobs, 2026-12-04: FG segments the yeast FG mesh threads): unobserved residues of the
+    # ranges are not built; observed residues in them stay explicit; the other blobs are unchanged
+    e4, _ = U.assemble([U.prepare_chain(chs[0], f, af=False, no_blob=[(1, 55), (90, 200)])], "pdb:9zzz")
+    a4, m4 = e4["arrays"], e4["meta"]
+    assert m4["n_explicit"] == 25 and list(a4["blob_a"]) == [62, 81] and list(a4["blob_b"]) == [66, 89], (a4["blob_a"], a4["blob_b"])
+    assert m4["n_unbuilt"] == 30 + 11 and m4["n_missing"] == 55 - 41
+
+
+def test_frames_and_composites():
+    # library.unified.frames / composites (2026-12-04): exact superposition on reference residues keyed by (accession,
+    # copy, residue); two chains of one accession are told apart by their copy rank
+    rng = np.random.default_rng(11)
+    n = 120
+    X = _ball(2 * n, 3.0, 3)
+    arr = dict(beads=X.astype(np.float32), kind=np.zeros(2 * n, np.int8), chain=np.r_[np.zeros(n), np.ones(n)].astype(np.int16),
+               resnum=np.r_[np.arange(1, n + 1), np.arange(1, n + 1)].astype(np.int32), plddt=-np.ones(2 * n, np.float32),
+               tm=np.zeros(2 * n, bool), st_c=X[:8].astype(np.float32), st_r=np.ones(8, np.float32),
+               blob_c=X[:2].astype(np.float32) + 1, blob_r=np.ones(2, np.float32), blob_n=np.array([5, 5], np.int32),
+               blob_chain=np.zeros(2, np.int16), blob_a=np.zeros(2, np.int32), blob_b=np.zeros(2, np.int32),
+               coarse_xyz=np.zeros((0, 3), np.float32), coarse_resnum=np.zeros(0, np.int32),
+               frame_R=np.eye(3, dtype=np.float32), frame_t=np.zeros(3, np.float32))
+    e = dict(arrays=arr, meta=dict(id="NUC", accs="PH3;PH3", membrane="", n_chain=2, n_res=2 * n, mass_kda=26.4))
+    from scipy.spatial.transform import Rotation
+    Rr = Rotation.from_rotvec([0.3, -1.1, 0.7]).as_matrix(); tr = np.array([5.0, -2.0, 1.0])
+    Y = X @ Rr.T + tr
+    k = rng.permutation(2 * n)[:150]                       # a subset of the residues, any order
+    z = dict(ref_acc=np.array(["PH3"] * 150), ref_copy=(k >= n).astype(np.int64), ref_resnum=arr["resnum"][k],
+             ref_xyz=Y[k].astype(np.float32), ref_structure=np.array("TEST"))
+    zf = type("Z", (), dict(files=list(z), __getitem__=lambda self, q: z[q], __contains__=lambda self, q: q in z))()
+    f, info = U.framed_entry(e, zf, "ref.npz")
+    assert info["rms_nm"] < 1e-4 and info["shared"] == 150
+    assert np.abs(f["arrays"]["beads"] - Y).max() < 1e-4 and np.abs(f["arrays"]["blob_c"] - ((X[:2] + 1) @ Rr.T + tr)).max() < 1e-4
+    assert np.abs(X @ f["arrays"]["frame_R"].T + f["arrays"]["frame_t"] - Y).max() < 1e-4, "source -> entry frame follows"
+    z2 = dict(z, ref_copy=1 - z["ref_copy"])               # copies swapped: another structure -> refused
+    zs = type("Z", (), dict(files=list(z2), __getitem__=lambda self, q: z2[q], __contains__=lambda self, q: q in z2))()
+    try:
+        U.framed_entry(e, zs, "swapped.npz"); raise AssertionError("copy-swapped reference must be refused")
+    except ValueError:
+        pass
+    # composite: added beads given in the reference frame land on the base entry, after its beads
+    add = _ball(40, 1.5, 4) + np.array([0.0, 0.0, 6.0])
+    z3 = dict(z, add_xyz=(add @ Rr.T + tr).astype(np.float32), add_kind=np.zeros(40, np.int8))
+    zc = type("Z", (), dict(files=list(z3), __getitem__=lambda self, q: z3[q], __contains__=lambda self, q: q in z3))()
+    c, info = U.composite_entry(e, zc, "NUC_X", "add.npz")
+    a = c["arrays"]
+    assert c["meta"]["id"] == "NUC_X" and len(a["beads"]) == 2 * n + 40 and np.abs(a["beads"][:2 * n] - X).max() < 1e-6
+    assert np.abs(a["beads"][2 * n:] - add).max() < 1e-4 and len(a["st_r"]) == 8 + 2 and info["n_added"] == 40
+    assert c["meta"]["accs"] == "PH3;PH3;" and int(a["chain"][-1]) == 2
 
 
 def test_no_graft_no_rescue():

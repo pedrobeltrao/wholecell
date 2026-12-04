@@ -24,7 +24,9 @@ ONE structure builder (pdb_species) for every PDB-built assembly (machines, Comp
 heterodimers): the chains of the assembly1 file as the library builds them (SIFTS chain -> UniProt, residues inside a
 SIFTS segment; wholecell.library.unified.chains_from_pdb); subunits = proteins of the built chains, stoichiometry = their
 chain counts (Complex Portal structures: divided by the counts' GCD, the chains of one copy kept), chain map = the kept
-chains {chain: accession}, kept nucleic acids = the RNA chains of the structure (not tRNA / mRNA / spacers; DNA never).
+chains {chain: accession}, kept nucleic acids = the RNA chains of the structure (not tRNA / mRNA / spacers) plus the
+nucleic-acid chains a machine list row names in its keep_nucleic column (data, e.g. the nucleosome DNA I,J); other DNA is
+never kept.
 Chains that are not built are named in the assembly row (dropped_chains) and the ledger (kind exclude).
 
 Copies rule (A5, Pedro 2026-12-03): an assembly is built only if every subunit is EXPRESSED (inventory copies > 0, no
@@ -567,7 +569,9 @@ def pdb_chain_table(st, pid):
     s = gemmi.make_structure_from_block(blk)
     s.remove_hydrogens(); s.remove_ligands_and_waters(); s.setup_entities()
     seg, cmap, _ = _segments(st)
-    built, _ = chains_from_pdb(s, seg.get(pid, {}), cmap.get(pid, {}))
+    # the SIFTS map names author chains; symmetry copies ('A-2') of the assembly file follow them here, and the chain_map
+    # written for the library then lists every built chain by its exact name (the library builds exactly those)
+    built, _ = chains_from_pdb(s, seg.get(pid, {}), cmap.get(pid, {}), match_copies=True)
     bmap = {c.name: c for c in built}
     rows, ntot = [], 0
     for ch in s[0]:
@@ -632,14 +636,16 @@ def tm_coverage(st, chains_by_gene, table):
     return (got / tot) if tot else None
 
 
-def pdb_species(st, pid, sub=None, divide=False, rna=None):
+def pdb_species(st, pid, sub=None, divide=False, rna=None, keep=()):
     """the assembly a PDB entry gives (ONE builder for machines, Complex Portal complexes, homo-oligomers and PDB
     heterodimers). sub: {gene: stoich} of interest (None: every protein of the cell in the entry, a listed machine).
     Built protein chains whose accession is a gene of interest are the subunits; stoich = their chain counts, divided by
     the counts' GCD when `divide` (Complex Portal structures: crystal / symmetry copies; the chains of one copy are kept,
     greedily the nearest chain of a subunit still needed, starting from the first chain of the rarest subunit); RNA
     chains kept by `rna` (rna_rule: machines all but tRNA / mRNA / spacers; Complex Portal RNA complexes their own RNA;
-    others none; with `divide`, those nearest to a kept protein chain); DNA never.
+    others none; with `divide`, those nearest to a kept protein chain); keep: nucleic-acid chains (RNA or DNA, exact
+    names) kept whatever the RNA rule says (machine list column keep_nucleic; a listed chain that is not a nucleic-acid
+    chain of the file is an error); other DNA never.
     Returns dict(pid, struct_id, title, stoich {gene: k}, chains {gene: [chain]}, chain_map {chain: acc}, keep_nucleic
     [chain], n_nt, dropped [dict(chain, acc, why)], res_cov, n_res, divisor) or None (no local file)."""
     T = pdb_chain_table(st, pid)
@@ -647,6 +653,10 @@ def pdb_species(st, pid, sub=None, divide=False, rna=None):
         return None
     gof = {st.acc[g]: g for g in sub} if sub is not None else st.gene_of
     keep_rna = rna or rna_rule(None)
+    keep = set(keep or ())
+    bad = keep - {c["chain"] for c in T["chains"] if c["kind"] in ("rna", "dna")}
+    if bad:
+        raise ValueError(f"{pid}: keep_nucleic chains {sorted(bad)} are not nucleic-acid chains of the assembly file")
     n_rna = len({c["desc"] for c in T["chains"] if c["kind"] == "rna"})
     by, dropped, rna = {}, [], []
     for c in T["chains"]:
@@ -661,7 +671,7 @@ def pdb_species(st, pid, sub=None, divide=False, rna=None):
                 dropped.append(dict(chain=c["chain"], acc=c["acc"], why="no residue in a SIFTS segment"))
                 continue
             by.setdefault(g, []).append(c)
-        elif c["kind"] == "rna" and keep_rna(c["desc"], n_rna):
+        elif c["chain"] in keep or (c["kind"] == "rna" and keep_rna(c["desc"], n_rna)):
             rna.append(c)
     counts = {g: len(v) for g, v in by.items()}
     d = 1
@@ -904,12 +914,14 @@ def _struct_fields(sp):
 NT_MASS_DA = 330.0                                     # Da per kept nucleotide (as the structure hooks)
 
 
-def pdb_machine(st, mid, pid, copies, comp_weights=None, membrane="", rated=None, geometry=False, kind="machine"):
+def pdb_machine(st, mid, pid, copies, comp_weights=None, membrane="", rated=None, geometry=False, kind="machine",
+                keep_nucleic=()):
     """one listed machine through the PDB builder: subunits, stoichiometry and chain map from the structure (the whole
     listed assembly is one particle: no GCD division), paralog families pooled (families()), copies from the geometry
-    (copies: a number) or the copies rule (copies 'copies_rule'; rated: unit ids that set the median). Returns
+    (copies: a number) or the copies rule (copies 'copies_rule'; rated: unit ids that set the median); keep_nucleic:
+    nucleic-acid chains kept besides the RNA rule's (pdb_species keep; their nucleotides add to the mass). Returns
     (assembly or None, outcome)"""
-    sp = pdb_species(st, pid, None, divide=False)
+    sp = pdb_species(st, pid, None, divide=False, keep=keep_nucleic)
     if sp is None:
         return None, f"no local assembly1 file for {pid}"
     fam = families(st)
@@ -961,13 +973,14 @@ def pdb_machine(st, mid, pid, copies, comp_weights=None, membrane="", rated=None
              **_struct_fields(sp))
     a = st.add(a, raise_ok={g: raise_rule.get(g, "untrusted_subunit") for g in sub}, raise_reason=f"{mid}: {note}")
     return a, f"added: {n:,.0f} copies ({note}); {len(U)} subunit types, {len(sp['chain_map'])} chains, " \
-              f"{len(sp['keep_nucleic'])} RNA chains, {len(sp['dropped'])} chains not built" + \
+              f"{len(sp['keep_nucleic'])} nucleic-acid chains, {len(sp['dropped'])} chains not built" + \
               ("" if sp.get("tm_cov") is None else f"; TM residues resolved {sp['tm_cov']:.2f}")
 
 
 def _machines(st, geometry):
-    """data.machines (machine, pdb, copies = copies_rule | hook:<name> | count:<n>, comp_weights, membrane, reason): the
-    listed machines of this pass (geometry counts first, then the copies rule)"""
+    """data.machines (machine, pdb, copies = copies_rule | hook:<name> | count:<n>, comp_weights, membrane, reason,
+    optional keep_nucleic = comma-separated nucleic-acid chains of the assembly file kept besides the RNA rule's, e.g. the
+    DNA of a nucleosome): the listed machines of this pass (geometry counts first, then the copies rule)"""
     if not st.data.get("machines"):
         return
     M = read_curated(st.data["machines"])
@@ -985,8 +998,9 @@ def _machines(st, geometry):
             n = "copies_rule"
         else:
             raise ValueError(f"data.machines {m.machine}: copies '{rule}' (copies_rule | hook:<name> | count:<n>)")
+        kn = [c.strip() for c in str(getattr(m, "keep_nucleic", "") or "").split(",") if c.strip()]
         a, out = pdb_machine(st, m.machine, m.pdb, n, comp_weights=m.comp_weights or None, membrane=m.membrane or "",
-                             geometry=is_geo)
+                             geometry=is_geo, keep_nucleic=kn)
         st.ctx.say(f"machine {m.machine} ({m.pdb}): {out}")
         rows.append(dict(machine=m.machine, pdb=m.pdb, outcome=out, copies=a["copies"] if a else 0.0,
                          label=a["label"] if a else "", n_types=len(a["sub"]) if a else 0,
@@ -1294,8 +1308,17 @@ def _pdb_consensus_states(st, genes):
         if not cands:
             st.homo_tm_rejected = getattr(st, "homo_tm_rejected", 0) + 1
             continue
-        pid = min(cands, key=lambda p: (R.res.get(p) or 99.0, p))
-        out[g] = (state, pid, f"{support}/{len(counts)}", res[pid][0])
+        rk = lambda p: (R.res.get(p) or 99.0, p)
+        pid = min(cands, key=rk)
+        # next candidates when an entry cannot be membrane-oriented (2026-12-04, no TM grafting): the other entries of
+        # this state, then the entries of the other observed states (most entries first; e.g. a connexon hexamer after
+        # the gap-junction 12-mers), each best resolution first; same evidence filters (own chains >= 2, no other
+        # protein, TM residues resolved)
+        sup = collections.Counter(counts)
+        nxt = sorted((p for p in ok if p != pid and len(res[p][0]) >= 2 and tmok.get(p, True)),
+                     key=lambda p: (len(res[p][0]) != state, -sup[len(res[p][0])], len(res[p][0])) + rk(p))
+        out[g] = (state, pid, f"{support}/{len(counts)}", res[pid][0],
+                  [(len(res[p][0]), p, f"{sup[len(res[p][0])]}/{len(counts)}", res[p][0]) for p in nxt])
     return out
 
 
@@ -1356,12 +1379,30 @@ def homo_oligomers(st):
         tm = st.ntm.get(g, 0) > 0
         if builder is not None and tm:
             lib_id = f"{g}_oligo"
-            if src == "afdb_complex":
-                built, info = _safe(builder.af_homodimer, lib_id, d.model, acc, tm)
-            else:
-                built, info = _safe(builder.pdb_homo, lib_id, pid, n_ch, tm, acc)
+            # the chosen structure, then the next candidates (PDB entries: _pdb_consensus_states; an AF homodimer that
+            # fails falls to the PDB entries of state 2) until one can be membrane-oriented; none -> monomer
+            tries = [(src, n_ch, pid, why, own)]
+            if stt and (src == "pdb" or state == 2):
+                tries += [("pdb", s2, p2, w2, o2) for s2, p2, w2, o2 in ([(state, stt[1], stt[2], stt[3])] if src != "pdb"
+                                                                          else []) + list(stt[4])]
+            failed = []
+            for src2, n2, p2, w2, o2 in tries:
+                if src2 == "afdb_complex":
+                    built, info = _safe(builder.af_homodimer, lib_id, d.model, acc, tm)
+                else:
+                    built, info = _safe(builder.pdb_homo, lib_id, p2, n2, tm, acc)
+                if built is not None:
+                    break
+                failed.append(d.model if src2 == "afdb_complex" else p2)
             if built is None:
-                row["decision"] = f"membrane orientation failed ({info.get('fail')})"; rows.append(row); continue
+                row["decision"] = f"membrane orientation failed ({info.get('fail')}; tried {';'.join(failed)})"
+                rows.append(row); continue
+            if failed:
+                src, n_ch, pid, own = src2, n2, p2, o2
+                why = f"{w2} (not orientable: {';'.join(failed)})"
+                sid = f"{pid}/1" if src == "pdb" else d.model
+                row.update(state_evidence=why, pdb_state=n_ch if src == "pdb" else state, struct_src=src, struct_id=sid,
+                           n_chains=n_ch)
         # SEC-MS share
         from_af = src == "afdb_complex"
         ex = aex.get(acc)

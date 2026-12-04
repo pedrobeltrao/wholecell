@@ -11,12 +11,15 @@ Same method signatures and return values as `yeast_structures`, so a preset swit
     has_entry(lib_id), fetch_assembly(pid) -> path, save_cache()        (writes the packed entries)
 Rules (unified_v1): full-length AF models with cleaved peptides removed and the core + blob disorder rule per chain (no
 pLDDT trimming); PDB assemblies: SIFTS chain -> UniProt map, the complex's own RNA kept (yeast engine rule); a membrane
-assembly that cannot be oriented returns None when `tm` is true (rejected), else it is built unoriented.
+assembly that cannot be oriented returns None when `tm` is true (rejected), else it is built unoriented. The chain map
+is the entry's SIFTS author chains; symmetry copies of the assembly file ('A-2') follow their author chain (match_copies:
+the whole assembly1 particle is checked, as the assembly's chain table counts it).
 
 Config: inventory.params.assembly_steps.structures:
     {features: <UniProt REST table>, afdb_dimer_dirs: [<dir>, ...], pdb_dir: <assembly cache>, sifts: <SIFTS table>,
      out: <prefix of the packed library, default build:inventory/assembly/structures>}
-    (afdb_tar / afdb_tar_index keys of older configs are ignored: TM grafting was removed 2026-12-04)
+    (afdb_tar / afdb_tar_index are rejected: TM grafting was removed 2026-12-04; a membrane species whose structure cannot
+    be oriented falls to the next candidate in the assembly steps)
 (values: frozen-input names, 'name/relative path', 'build:...' or paths, resolved by the step's `frozen`).
 """
 from __future__ import annotations
@@ -52,6 +55,10 @@ class CoreStructures:
         self.st = st
         c = (st.params.get("structures") or {}) if hasattr(st, "params") else {}
         R = (lambda v: st.frozen_value(v)) if hasattr(st, "frozen_value") else (lambda v: _resolve(st, v))
+        old = sorted(k for k in ("afdb_tar", "afdb_tar_index") if k in c)
+        if old:
+            raise ValueError(f"core_structures: structures.{old} are not used any more (TM grafting removed 2026-12-04); "
+                             f"remove them from the config")
         self.feats_path = R(c["features"])
         self.dirs = [R(d) for d in c.get("afdb_dimer_dirs", [])]
         self.pdb_dir = R(c["pdb_dir"]) if c.get("pdb_dir") else None
@@ -117,7 +124,8 @@ class CoreStructures:
             keep_nuc = tuple(c for c in na if rna_chain_belongs(cname, desc.get(c, ""), n_rna))
         F = self.feats(sorted(keep_acc))
         def go(orient="auto"):
-            return U.build_pdb_assembly(path, pid, cmap, F, sf, P=self.P, ident=ing_id, keep_nucleic=keep_nuc, orient=orient)
+            return U.build_pdb_assembly(path, pid, cmap, F, sf, P=self.P, ident=ing_id, keep_nucleic=keep_nuc, orient=orient,
+                                        match_copies=True)
         e, info = go()
         e, info = self._keep(e, info, ing_id, tm, lambda: go("none"))
         if e is None:
@@ -151,7 +159,7 @@ class CoreStructures:
         cmap = {c: a for c, a in zip(sf.CHAIN, sf.SP_PRIMARY) if (only_acc is None or a == only_acc)}
         F = self.feats(sorted(set(cmap.values())))
         def go(orient="auto"):
-            return U.build_pdb_assembly(path, pid, cmap, F, sf, P=self.P, ident=lib_id, orient=orient)
+            return U.build_pdb_assembly(path, pid, cmap, F, sf, P=self.P, ident=lib_id, orient=orient, match_copies=True)
         e, info = go()
         e, info = self._keep(e, info, lib_id, tm, lambda: go("none"))
         return (None, info) if e is None else (int(e["meta"]["n_explicit"]), info)

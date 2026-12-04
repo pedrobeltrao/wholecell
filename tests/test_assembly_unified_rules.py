@@ -204,6 +204,27 @@ def test_3_stoichiometry_gcd_and_homo_chains():
     assert own == ["A"] and mixed is True
 
 
+def test_3c_machine_keep_nucleic_dna():
+    # 2026-12-04: DNA is kept only when the machine list names its chains (keep_nucleic column; nucleosome I,J); a listed
+    # chain that is not a nucleic-acid chain of the file is an error
+    st = _state({"H3": (1000, True, True, 1.5e4, "P3"), "H4": (1000, True, True, 1.1e4, "P4")})
+    ch = [_chain(c, a) for c, a in (("A", "P3"), ("B", "P4"), ("E", "P3"), ("F", "P4"))] + \
+         [_chain("I", "", kind="dna", n_res=147, desc="DNA (147-MER)"), _chain("J", "", kind="dna", n_res=147, desc="DNA (147-MER)")]
+    _entry(st, "8nuc", ch)
+    sp = U.pdb_species(st, "8nuc", None, divide=False)
+    assert sp["keep_nucleic"] == [] and sp["n_nt"] == 0                   # no list: DNA never kept
+    sp = U.pdb_species(st, "8nuc", None, divide=False, keep=["I", "J"])
+    assert sp["keep_nucleic"] == ["I", "J"] and sp["n_nt"] == 294
+    try:
+        U.pdb_species(st, "8nuc", None, divide=False, keep=["A"])
+        raise AssertionError("a protein chain in keep_nucleic must fail")
+    except ValueError:
+        pass
+    a, out = U.pdb_machine(st, "NUC", "8nuc", 500.0, geometry=True, keep_nucleic=["I", "J"])
+    assert a is not None and a["keep_nucleic"] == ["I", "J"], out
+    assert a["mass_da"] == 2 * 1.5e4 + 2 * 1.1e4 + 294 * U.NT_MASS_DA
+
+
 def test_3b_tm_residue_coverage_selects_entry():
     # rev. v8 (Pedro 2026-12-04): an entry with TM proteins is used only if >= 50% of their TRANSMEM residues are resolved;
     # otherwise the next candidate, as the mass-coverage rule (here the best-resolution entry resolves only the soluble part)
@@ -223,6 +244,44 @@ def test_3b_tm_residue_coverage_selects_entry():
     assert b["pid"] == "2mem" and b["tm_cov"] == 1.0
     st._tmseg = {}                                                      # no TM proteins: the rule does not apply
     assert U.best_assembly(st, {"T": 1, "S": 1}, so, lambda *a: None)["pid"] == "1sol"
+
+
+def test_3d_homo_oligomer_orientation_fallback():
+    # 2026-12-04 (no TM grafting): a membrane homo-oligomer whose entry cannot be oriented falls to the next candidate
+    # (other entries of the state, then other observed states: the gap-junction 12-mer -> the connexon 6-mer), else monomer
+    st = _state({"GJB2": (6000, True, True, 2.6e4, "P29033"), "PIEZO1": (300, True, True, 2.9e5, "Q92508")})
+    st.ntm = {"GJB2": 4, "PIEZO1": 38}
+    st.in_assemblies = lambda: {}
+    st.view, st.homo_state, st.oligo_map, out = None, {}, {}, {}
+    st.write_csv = lambda T, name: out.__setitem__(name, T)
+    st.write_tsv = lambda T, name: None
+    st.homo_evidence = []
+    states = {"GJB2": (12, "5er7", "6/8", ["A", "B"], [(12, "5era", "6/8", ["A"]), (6, "3iz1", "2/8", ["A", "B", "C"])]),
+              "PIEZO1": (3, "8yez", "2/2", ["A", "B", "C"], [(3, "8zu8", "2/2", ["A", "B", "C"])])}
+    calls = []
+
+    class Hook:
+        def pdb_homo(self, lib_id, pid, n, tm, only_acc=None):
+            calls.append(pid)
+            return (500, {}) if pid == "3iz1" else (None, {"fail": "no convincing membrane slab"})
+    keep = (U._pdb_consensus_states, U.af_table, U.interface_agreement)
+    U._pdb_consensus_states = lambda st_, genes: {g: states[g] for g in genes if g in states}
+    U.af_table = lambda st_, key, kind: pd.DataFrame(columns=["acc_a", "acc_b", "model", "iptm", "ipsae"])
+    U.interface_agreement = lambda st_: {}
+    st.hook = lambda name: Hook()
+    st.o = json.loads(json.dumps(st.o))
+    st.o["homo_oligomers"].update(builder="core_structures")
+    st.o["homo_oligomers"]["share"] = dict(st.o["homo_oligomers"]["share"], source="constant", value=0.5)
+    st.add = lambda a, **kw: st.asm.__setitem__(a["ing_id"], a) or a
+    try:
+        U.homo_oligomers(st)
+    finally:
+        U._pdb_consensus_states, U.af_table, U.interface_agreement = keep
+    T = out["oligomers.csv"].set_index("gene")
+    assert calls == ["5er7", "5era", "3iz1", "8yez", "8zu8"]
+    assert T.decision["GJB2"] == "PDB 6-mer" and T.struct_id["GJB2"] == "3iz1/1" and "not orientable: 5er7;5era" in T.state_evidence["GJB2"]
+    assert st.asm["GJB2__homo6"]["chain_map"] == {"A": "P29033", "B": "P29033", "C": "P29033"}
+    assert T.decision["PIEZO1"].startswith("membrane orientation failed") and "tried 8yez;8zu8" in T.decision["PIEZO1"]
 
 
 def test_4_machine_from_pdb_list():

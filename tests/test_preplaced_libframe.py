@@ -96,6 +96,26 @@ def test_consumed_as():
         assert J["consumed_source"]["CPX-2387"] == 3 and J["consumed_as_of"] == j
         json.dump(dict(consumed={"LMNB1": 5}), open(j, "w"))
         assert stage.consumed_as(cfg, d, "lamina", j) == j                               # no template keys
+        # paralog group: the SA chain over STAG1 / STAG2 in proportion to their pack-table copies; overdraw check
+        json.dump(dict(consumed={"CPX-5989": 100}), open(j, "w"))
+        cfg = {"preplaced": {"consumed_as": {"CPX-5989": {"SMC1A": 1, "STAG1|STAG2": 1}}}}
+        avail = {"SMC1A": 1000, "STAG1": 20, "STAG2": 180}
+        J = json.load(open(stage.consumed_as(cfg, d, "chromatin", j, avail)))
+        assert J["consumed"] == {"SMC1A": 100, "STAG1": 10.0, "STAG2": 90.0}
+        pt = os.path.join(d, "inventory", "pack_table.tsv")                            # avail from the pack table
+        os.makedirs(os.path.dirname(pt))
+        with open(pt, "w") as f:
+            f.write("ing_id\tcopies\nSMC1A\t1000\nSTAG1\t20\nSTAG2\t180\n")
+        p = stage.consumed_as(cfg, d, "chromatin", j)
+        assert json.load(open(p))["consumed"]["STAG2"] == 90.0
+        assert stage.check_consumed_as(cfg, [p], avail)["STAG1"] == (10.0, 20.0)
+        cfg1 = {"preplaced": {"consumed_as": {"CPX-5989": {"SMC1A": 1, "STAG1": 1}}}}
+        p1 = stage.consumed_as(cfg1, d, "chromatin", j, avail)
+        try:
+            stage.check_consumed_as(cfg1, [p1], avail)
+            raise AssertionError("STAG1 overdraw (100 > 20) must fail")
+        except RuntimeError as e:
+            assert "STAG1: consumed 100 > available 20" in str(e)
 
 
 def _lib(sp, s):

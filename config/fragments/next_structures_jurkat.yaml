@@ -36,4 +36,10 @@ library:
     sifts: inv_sifts
     curated: nx_curated_v10_lib
     orient: {NPC: ring_axis}            # the one orientation override (rows without an orient value; default auto)
+    # nucleosome (8GUK with its DNA I,J, machines.tsv keep_nucleic) stored in the frame of the v10 NUCLEOSOME entry (1KX5
+    # beads - mean), in which the 28M octamers of the frozen chromatin pre_chromatin_v8_rep5 are oriented: exact
+    # superposition of the entry's C-alphas on the reference file (8GUK C-alphas in that frame, by the 8GUK -> 1KX5 histone
+    # C-alpha superposition, chains A-H paired by name; libframe.make_frame_reference)
+    frames: {NUCLEOSOME: plugins/jurkat/preplaced/data/NUCLEOSOME_frame_reference.npz}
+    # NPC FG segments keep their blobs: Jurkat has no FG mesh (no_blobs is the yeast option)
     nproc: 16

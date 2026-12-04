@@ -6,7 +6,8 @@
 #   4. writes <build>/launch.log (command, commit, start time) ; snakemake output goes to <build>/snakemake.log
 # Post-run steps (validation, compare with v7 for Jurkat) are rules of the DAG: nothing needs polling.
 # A build that stopped (node reset, killed job) is resumed with scripts/resume_build.sh <build>.
-# Env: WHOLECELL_SITE (site file), SMK_EXTRA (extra snakemake arguments, e.g. "--until pack_index").
+# Env: WHOLECELL_SITE (site file), SMK_EXTRA (extra snakemake arguments, e.g. "--until pack_index"),
+#      FOREGROUND=1: run snakemake in the foreground and exit with its status (inside a Slurm job: scripts/slurm/).
 set -euo pipefail
 CELL=${1:?usage: build_isolated.sh <cell> [tag] [cores]}
 TAG=${2:-}
@@ -36,6 +37,15 @@ git worktree add --detach "$BDIR/_code" "$COMMIT" > /dev/null
   echo "command: $SMK --snakefile $BDIR/_code/Snakefile --directory $BDIR --cores $CORES --config cell=$CELL build_id=$BUILD_ID build_dir=$BDIR --rerun-incomplete ${SMK_EXTRA:-}"
 } > "$BDIR/launch.log"
 cd "$BDIR"
+if [ "${FOREGROUND:-0}" = "1" ]; then
+  echo "foreground: ${SLURM_JOB_ID:-no slurm job}" >> "$BDIR/launch.log"
+  echo "$BDIR"
+  rc=0
+  PYTHONHASHSEED=0 "$SMK" --snakefile "$BDIR/_code/Snakefile" --directory "$BDIR" --cores "$CORES" \
+    --config cell="$CELL" build_id="$BUILD_ID" build_dir="$BDIR" --rerun-incomplete ${SMK_EXTRA:-} \
+    > "$BDIR/snakemake.log" 2>&1 < /dev/null || rc=$?
+  echo "finished: $(date -Iseconds) rc $rc" >> "$BDIR/launch.log"; exit $rc
+fi
 PYTHONHASHSEED=0 setsid nohup "$SMK" --snakefile "$BDIR/_code/Snakefile" --directory "$BDIR" --cores "$CORES" \
   --config cell="$CELL" build_id="$BUILD_ID" build_dir="$BDIR" --rerun-incomplete ${SMK_EXTRA:-} \
   > "$BDIR/snakemake.log" 2>&1 < /dev/null &

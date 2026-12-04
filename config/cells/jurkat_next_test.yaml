@@ -1,10 +1,10 @@
 # SMALL TEST BUILD of the Jurkat next build (jurkat_next.yaml): the whole chain (inventory -> assembly unified_v1 ->
 # species table -> library unified -> pre-placed -> pack unified_v1 -> validate -> export) with the pack restricted to a
-# few tiles (pack.subset; cytosol 1431, ER 2394, PM 6177 = pack-test tiles). Proves the wiring; numbers are not a build.
+# few tiles (pack.subset; cytosol 1431, ER 2394, PM 6177, nucleoplasm 7013 = pack-test tiles). Proves the wiring; numbers are not a build.
 extends: jurkat_next.yaml
 build:
   allow_dirty: true         # test builds run from the working tree
 pack:
-  subset: {tiles: [1431, 2394, 6177]}
+  subset: {tiles: [1431, 2394, 6177, 7013]}   # + nucleoplasm 7013
 validate:
   compare_reference: false  # the v7 reference comparison is meaningless on a 3-tile pack

@@ -49,6 +49,20 @@ Config:
                                        # <id>.npz of an old library folder (copied in, beads only)
         templates: [<id>, ...]         # pre-placed templates that are not assembly species (no copies; e.g. Jurkat
                                        # MT_TUBA1B-TUBB4B, F_ACTB): rows kind template, struct_src curated:<id>
+                                       # (composite:<base> when listed in composites)
+        no_blobs: {<species>: {<accession>: [[first, last], ...]}}
+                                       # PDB entries: unobserved residues of these UniProt ranges get no blob (residues
+                                       # another pre-placed structure represents; yeast NPC: the FG segments the FG mesh
+                                       # threads, so their excluded volume is counted once). Entry meta n_unbuilt.
+        frames: {<species>: <reference npz>}
+                                       # the entry is moved rigidly into the frame of the reference file (C-alphas of the
+                                       # same structure keyed by (accession, copy, residue); exact superposition,
+                                       # unified.fit_reference; e.g. the nucleosome into the 1KX5 frame of the frozen
+                                       # chromatin). Entry meta frame_ref (rms, shared residues).
+        composites: {<template>: {base: <species>, add: <reference npz>}}
+                                       # template entry = the base species' entry + the reference file's add_xyz beads
+                                       # carried into the base frame by the same superposition (base beads first; e.g.
+                                       # yeast ribosome_80S_RAC = ribosome_80S + the RAC beads; unified.composite_entry)
         nproc: 16
 
 Reuse: library_meta.json records input_hash (input_hash(): species table content, builder parameters, resolved config,
@@ -203,7 +217,8 @@ def _cplx(job):
 
 
 def _pdb(job):
-    ident, pdb, asm, chain_map, match_copies, keep_nuc, orient = job
+    ident, pdb, asm, chain_map, match_copies, keep_nuc, orient = job[:7]
+    no_blobs = job[7] if len(job) > 7 else None
     try:
         p = None
         for d in [_G["pdb_dir"]] + list(_G.get("pdb_dirs_extra") or []):
@@ -216,7 +231,7 @@ def _pdb(job):
             return ident, None, dict(status="no_model", note=f"{pdb}-assembly{asm}.cif.gz not in the cache")
         m5 = _md5(p)                                      # shared append-only caches: the md5 of what was read is ledgered
         e, info = U.build_pdb_assembly(p, pdb, chain_map, _G["feats"], _G["sifts"], P=_G["P"], ident=ident,
-                                       keep_nucleic=keep_nuc, orient=orient, match_copies=match_copies)
+                                       keep_nucleic=keep_nuc, orient=orient, match_copies=match_copies, no_blobs=no_blobs)
         if e is None:
             return ident, None, dict(status=info.get("status", "error"), note=json.dumps(info.get("orient", info))[:300], input_md5=m5)
         return ident, e, dict(status="built", note="", input_md5=m5)
@@ -255,11 +270,40 @@ def build_af_complexes(rows, dirs, feats, P=U.PRESET, nproc=16, lib=None, models
 
 
 def build_pdb(rows, pdb_dir, sifts_df, feats, P=U.PRESET, nproc=16, lib=None, pdb_dirs_extra=()):
-    """rows: [(entry id, pdb, assembly, {chain: acc}, match_copies, keep_nucleic, orient)]; pdb_dirs_extra: further
-    assembly-file folders searched after pdb_dir"""
+    """rows: [(entry id, pdb, assembly, {chain: acc}, match_copies, keep_nucleic, orient[, no_blobs {acc: [(a, b)]}])];
+    pdb_dirs_extra: further assembly-file folders searched after pdb_dir"""
     _G.update(pdb_dir=pdb_dir, sifts=sifts_df, feats=feats, P=P, pdb_dirs_extra=list(pdb_dirs_extra))
     lib = lib if lib is not None else U.PackedLib()   # an empty PackedLib is falsy (__len__)
     return lib, run_jobs(_pdb, rows, nproc, lib, "PDB assemblies")
+
+
+def apply_frames(cfg, bdir, uc, lib, row_entry, status):
+    """library.unified.frames / composites (docstring) on the built entries, in place; ledger notes. A species of frames
+    that was not built is left alone (its status says why); a composite whose base was not built is status no_model."""
+    from .build import _path
+    for sp, f in sorted((uc.get("frames") or {}).items()):
+        eid = row_entry.get(sp, (None, None))[1]
+        if eid is None or eid not in lib:
+            continue
+        z = np.load(_path(cfg, bdir, f), allow_pickle=False)
+        e, info = U.framed_entry(lib.E[eid], z, os.path.basename(f))
+        lib.add(e)
+        status[eid] = dict(status[eid], note=(status[eid].get("note", "") + f"; frame {os.path.basename(f)} rms {info['rms_nm']} nm "
+                                              f"on {info['shared']} residues").lstrip("; "))
+        log(f"frame {sp} ({eid}) -> {info['ref_structure']} frame of {os.path.basename(f)}: {info['shared']} residues, rms {info['rms_nm']} nm")
+    for t, c in sorted((uc.get("composites") or {}).items()):
+        if t not in row_entry:
+            continue
+        beid = row_entry.get(c["base"], (None, None))[1]
+        if beid is None or beid not in lib:
+            status[t] = dict(status="no_model", note=f"composite base {c['base']} not built"); continue
+        z = np.load(_path(cfg, bdir, c["add"]), allow_pickle=False)
+        e, info = U.composite_entry(lib.E[beid], z, t, os.path.basename(c["add"]))
+        lib.add(e)
+        status[t] = dict(status="built", note=f"composite {c['base']} + {info['n_added']} beads of {os.path.basename(c['add'])} "
+                                              f"(rms {info['rms_nm']} nm on {info['shared']} residues)", input_md5=_md5(_path(cfg, bdir, c["add"])))
+        log(f"composite {t} = {c['base']} ({beid}, {info['n_base']} beads) + {info['n_added']} beads: rms {info['rms_nm']} nm on "
+            f"{info['shared']} residues; added beads within 0.5 nm of the base: {info['added_within_0p5nm']}")
 
 
 def parse_chain_map(s):
@@ -298,7 +342,9 @@ def input_hash(cfg, bdir, uc, P, sp_file):
     for n, f in frozen.items():
         if f.get("manifest") and os.path.isfile(f["manifest"]):
             f["manifest_md5"] = _md5(f["manifest"])
-    doc = dict(species_md5=_md5(sp_file), params={k: (list(v) if isinstance(v, tuple) else v) for k, v in P.items()},
+    refs = {k: _md5(_path(cfg, bdir, v)) for k, v in sorted((uc.get("frames") or {}).items())}
+    refs.update({k: _md5(_path(cfg, bdir, v["add"])) for k, v in sorted((uc.get("composites") or {}).items())})
+    doc = dict(species_md5=_md5(sp_file), refs=refs, params={k: (list(v) if isinstance(v, tuple) else v) for k, v in P.items()},
                config={k: (_path(cfg, bdir, v) if isinstance(v, str) and k not in ("preset",) else v)
                        for k, v in uc.items() if k != "nproc"}, frozen=frozen)
     return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str).encode()).hexdigest()
@@ -330,10 +376,11 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
     nproc = int(nproc or uc.get("nproc", 16))
     t0 = time.time()
     S = pd.read_csv(sp_file, sep="\t", dtype=str, keep_default_na=False)
+    comp = uc.get("composites") or {}
     tpl = [t for t in (uc.get("templates") or []) if t not in set(S.ing_id)]
     if tpl:                                              # pre-placed templates (no copies): curated entries of the same folder
-        S = pd.concat([S, pd.DataFrame(dict(ing_id=tpl, kind="template", struct_src=[f"curated:{t}" for t in tpl]))],
-                      ignore_index=True).fillna("")
+        S = pd.concat([S, pd.DataFrame(dict(ing_id=tpl, kind="template", struct_src=[
+            f"composite:{comp[t]['base']}" if t in comp else f"curated:{t}" for t in tpl]))], ignore_index=True).fillna("")
         log(f"{len(tpl)} pre-placed templates (library.unified.templates, copied from library.unified.curated)")
     tar = _path(cfg, bdir, uc["afdb_tar"])
     idxf = _path(cfg, bdir, uc["afdb_tar_index"])
@@ -357,7 +404,7 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
     pdb_maps = {}                                         # entry id -> chain map (one entry per (pdb, assembly, map))
     for r in S.to_dict("records"):
         k, v, asm = parse_struct_src(r["struct_src"])
-        eid = entry_id(k, v, asm)
+        eid = r["ing_id"] if k == "composite" else entry_id(k, v, asm)
         if k == "pdb":
             cm = parse_chain_map(r.get("chain_map", ""))   # contract: every chain to build listed (exact names)
             if not cm:                                    # TRANSITION (assembly outputs before rev. 2026-12-03): every SIFTS
@@ -378,10 +425,13 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
             chain_accs = [a for a, n in zip(ac, st_) for _ in range(n)] if len(st_) == len(ac) else ac
             cplx.append((eid, v, chain_accs))
         elif k == "pdb":
+            nb = {a: [tuple(x) for x in v] for a, v in ((uc.get("no_blobs") or {}).get(r["ing_id"]) or {}).items()}
             pdbs.append((eid, v, asm, parse_chain_map(r.get("chain_map", "").lstrip("*")), r.get("chain_map", "").startswith("*"),
-                         tuple(c for c in str(r.get("keep_nucleic", "")).split(",") if c), r.get("orient") or "auto"))
+                         tuple(c for c in str(r.get("keep_nucleic", "")).split(",") if c), r.get("orient") or "auto", nb))
         elif k == "curated":
             curated.append((eid, v))
+        elif k == "composite":
+            pass                                          # built from its base entry after the builds (composites)
         else:
             status[eid] = dict(status="error", note=f"unknown struct_src '{r['struct_src']}'")
     log(f"unified library: {len(mono)} monomers, {len(cplx)} AF complexes, {len(pdbs)} PDB assemblies, {len(curated)} curated")
@@ -395,7 +445,11 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
         _, s2 = build_af_complexes(sorted(set((a, b, tuple(c)) for a, b, c in cplx)), [], feats, P, nproc, lib, models=models)
         status.update(s2)
     if pdbs:
-        dedup = {p[0]: p for p in pdbs}
+        dedup = {}
+        for p in pdbs:                                    # one entry per id: species sharing it must agree on no_blobs
+            if p[0] in dedup and dedup[p[0]][7] != p[7]:
+                raise ValueError(f"library.unified.no_blobs: species of entry {p[0]} disagree")
+            dedup[p[0]] = p
         _, s3 = build_pdb(list(dedup.values()), _path(cfg, bdir, uc["pdb_dir"]), sf, feats, P, nproc, lib,
                           pdb_dirs_extra=[_path(cfg, bdir, d) for d in uc.get("pdb_dirs_extra", [])])
         status.update(s3)
@@ -413,6 +467,7 @@ def run(cfg, bdir, step=None, nproc=None, **kw):
         lib.add(dict(arrays=arr, meta=dict(id=eid, src=f"curated:{v}", cls="curated", membrane=str(z["membrane"]) if "membrane" in z.files else "",
                                            n_explicit=len(b), n_res=len(b), n_spheres=len(z["st_r"]), status="ok")))
         status[eid] = dict(status="built", note=f"curated {f}", input_md5=_md5(f))
+    apply_frames(cfg, bdir, uc, lib, row_entry, status)
     lib.write(os.path.join(out, "library"))
     lib.write_pack_trees(out)
     rows = []

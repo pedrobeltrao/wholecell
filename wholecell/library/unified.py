@@ -519,11 +519,13 @@ def map_to_uniprot(aa, useq, min_identity=0.9):
 
 
 # ------------------------------------------------------------------ core of one entry
-def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
+def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True, no_blob=()):
     """cleaved-peptide removal, sequence check, TM / side masks, disorder mask. Returns dict with the kept chain arrays
     and per-residue masks (tm, side, dis), class, counts. Cleaved peptides (P['cleave']) are cut from AF models (the
     precursor sequence); a deposited (PDB) chain keeps every residue it shows, and cleaved ranges are only left out of
-    its missing-residue blobs (af=False)."""
+    its missing-residue blobs (af=False). no_blob: UniProt residue ranges [(first, last)] whose unobserved residues are
+    not built at all (no blob; config library.unified.no_blobs: residues another pre-placed structure represents, e.g. the
+    FG segments the yeast FG mesh threads); observed residues in them stay explicit."""
     f = feat or {}
     L = len(ch.resnum)
     seq_ok = True
@@ -554,12 +556,16 @@ def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
     # boundaries) are added as disordered residues -> one blob per contiguous segment (_blobs, the AF rule). Their
     # coordinates are interpolated along the chain (display / frame only; never explicit beads).
     miss = np.zeros(len(rn), bool)
+    n_unbuilt = 0
     if not af and P.get("missing_blobs") and seq_ok and useq and len(rn) and not kd.any():
         want = np.ones(len(useq) + 1, bool); want[0] = False
         for k, a, b in (f.get("cleaved", []) if cleave else []):
             if k in P["cleave"]:
                 want[max(a, 1):b + 1] = False
         want[rn] = False
+        for a, b in no_blob:
+            n_unbuilt += int(want[max(int(a), 1):int(b) + 1].sum())
+            want[max(int(a), 1):int(b) + 1] = False
         add = np.flatnonzero(want)
         if len(add):
             o = np.argsort(rn, kind="stable")
@@ -614,7 +620,7 @@ def prepare_chain(ch, feat, P=PRESET, af=True, cleave=True):
                 D=D, n_cut=int(cut.sum()), cut=";".join(cut_kinds), seq_ok=seq_ok, seq_map=seq_map, barrel=barrel,
                 signal=any(k == "SIGNAL" for k, _, _ in f.get("cleaved", [])), acc=ch.acc,
                 length=int(f.get("length") or 0), mass_core=mass_core, mass_all=mass_all, uncovered=unc,
-                model_last=int(ch.resnum.max()) if L else 0, n_missing=int(miss.sum()))
+                model_last=int(ch.resnum.max()) if L else 0, n_missing=int(miss.sum()), n_unbuilt=n_unbuilt)
 
 
 def _blobs(prep, ci, xyz, cen, P):
@@ -779,6 +785,7 @@ def assemble(preps, src, membrane="auto", P=PRESET, orient_kw=None, ident=""):
                 seq_ok=all(p["seq_ok"] for p in preps), seq_map="|".join(p.get("seq_map", "") for p in preps if p.get("seq_map")),
                 D=int(sum(p["D"] for p in preps)),
                 n_missing=int(sum(p.get("n_missing", 0) for p in preps)),
+                n_unbuilt=int(sum(p.get("n_unbuilt", 0) for p in preps)),
                 tree_per=per, n_core_spheres=len(tr), n_spheres=len(R_), mass_kda=round(total_kda, 3),
                 core_kda=round(kda_core, 3), tree_ratio_core=round(ratio, 3) if ratio == ratio else float("nan"),
                 tree_ratio_total=round(vol_tree / max(total_kda * P["vol_per_kda"], 1.0), 3) if vol_tree == vol_tree else float("nan"),
@@ -834,8 +841,9 @@ def chains_from_pdb(st, seg, chain_map, keep_nucleic=(), match_copies=False):
     """[Chain] of an RCSB assembly: protein chains named in chain_map ({exact chain name of the assembly file: accession};
     symmetry copies such as 'A-2' are built only when listed themselves), residues numbered in UniProt through SIFTS
     (a copy uses the SIFTS segments of its author chain 'A'; residues outside a segment of that accession are dropped);
-    nucleic-acid chains listed in keep_nucleic (exact names) kept as kind 1. match_copies (TRANSITION, assembly outputs
-    before rev. 2026-12-03 whose PDB rows had no chain map: map made from SIFTS author chains): a copy 'A-2' follows 'A'.
+    nucleic-acid chains listed in keep_nucleic (exact names) kept as kind 1. match_copies: a copy 'A-2' follows 'A'
+    (the assembly's chain table, which discovers every chain of the file from the SIFTS author-chain map and then lists
+    them by exact name; and the TRANSITION for assembly outputs before rev. 2026-12-03 without PDB chain maps).
     Returns (chains, dropped chain names)."""
     import gemmi
     out, dropped = [], []
@@ -880,11 +888,12 @@ def chains_from_pdb(st, seg, chain_map, keep_nucleic=(), match_copies=False):
 
 
 def build_pdb_assembly(path, pdb, chain_map, feats, sifts_df, P=PRESET, ident=None, keep_nucleic=(), orient="auto",
-                       membrane=None, match_copies=False):
+                       membrane=None, match_copies=False, no_blobs=None):
     """RCSB assembly file + chain -> accession map -> (entry, info). orient: auto (the ordinary rule: slab scan when
     TM residues are observed; failure rejects, status orient_failed) | none | ring_axis (NPC-type rings:
     smallest-variance axis, midplane at the median z). The deposited chains are built as they are (no residues
-    grafted from AF models: the assembly uses a membrane PDB entry only when >= 50 % of its TM residues are resolved)."""
+    grafted from AF models: the assembly uses a membrane PDB entry only when >= 50 % of its TM residues are resolved).
+    no_blobs: {accession: [(first, last)]} UniProt ranges whose unobserved residues get no blob (prepare_chain no_blob)."""
     import gemmi
     st = gemmi.read_structure(path)
     st.remove_hydrogens(); st.remove_ligands_and_waters(); st.setup_entities()
@@ -892,7 +901,8 @@ def build_pdb_assembly(path, pdb, chain_map, feats, sifts_df, P=PRESET, ident=No
     chs, dropped = chains_from_pdb(st, seg, chain_map, keep_nucleic, match_copies=match_copies)
     if not chs:
         return None, dict(status="no_chains", dropped=dropped)
-    preps = [prepare_chain(c, feats.get(c.acc) if c.acc else None, P, af=False) for c in chs]
+    nb = no_blobs or {}
+    preps = [prepare_chain(c, feats.get(c.acc) if c.acc else None, P, af=False, no_blob=nb.get(c.acc, ())) for c in chs]
     src = f"pdb:{pdb}"
     if orient == "ring_axis":
         X = np.concatenate([p["xyz"] for p in preps]); obs = ~np.concatenate([p["dis"] for p in preps])
@@ -912,6 +922,118 @@ def build_pdb_assembly(path, pdb, chain_map, feats, sifts_df, P=PRESET, ident=No
     if e is not None:
         e["meta"]["dropped_chains"] = ",".join(dropped)
     return e, info
+
+
+# ------------------------------------------------------------------ reference frames / composite templates
+# A reference file (npz) holds C-alpha positions of a structure's protein residues keyed by (UniProt accession, copy, residue
+# number): ref_acc, ref_copy (k-th chain of that accession in the entry's chain order; 0 when absent), ref_resnum, ref_xyz
+# (nm), ref_structure. The entry built from the same structure has the same keys, so the superposition of its residues on
+# the reference residues is exact (deviation ~0; FRAME_TOL_NM guards against a reference of another structure).
+#   frames (library.unified.frames {species: file}): the entry is moved rigidly into the reference frame (e.g. the
+#     nucleosome into the 1KX5 frame of the v10 entry, in which the frozen chromatin's instances are oriented).
+#   composites (library.unified.composites {template: {base: species, add: file}}): template = the base species' entry +
+#     the beads add_xyz / add_kind of the file (reference frame) carried into the base entry's frame; base beads first, in
+#     their order, then the added beads (n0 = beads of the base: the yeast RAC rule); tree = base tree + sphere_tree(added
+#     beads, 30 per sphere), the vendored rac_spheres rule.
+FRAME_TOL_NM = 0.05
+
+
+def entry_keys(arrays, accs):
+    """{(accession, copy, residue number): bead index} of an entry's explicit protein residues; copy = rank of the chain
+    among the entry's chains of the same accession"""
+    ch = np.asarray(arrays["chain"], np.int64); rn = np.asarray(arrays["resnum"], np.int64); kd = np.asarray(arrays["kind"])
+    accs = list(accs)
+    copy = {}
+    cnt = {}
+    for c, a in enumerate(accs):
+        copy[c] = cnt.get(a, 0); cnt[a] = copy[c] + 1
+    out = {}
+    for i in np.where(kd == 0)[0]:
+        a = accs[ch[i]] if ch[i] < len(accs) else ""
+        if a:
+            out.setdefault((a, copy[int(ch[i])], int(rn[i])), int(i))
+    return out
+
+
+def fit_reference(arrays, accs, z, label="", tol=FRAME_TOL_NM):
+    """R, t (entry frame -> reference frame) by Kabsch on the shared keys; raises when < 50 are shared or the rms
+    deviation exceeds tol (a reference of another structure) -> (R, t, info)"""
+    keys = entry_keys(arrays, accs)
+    cp = z["ref_copy"] if "ref_copy" in z.files else np.zeros(len(z["ref_acc"]), np.int64)
+    I, J = [], []
+    for j, k in enumerate(zip(z["ref_acc"], cp, z["ref_resnum"])):
+        i = keys.get((str(k[0]), int(k[1]), int(k[2])))
+        if i is not None:
+            I.append(i); J.append(j)
+    if len(I) < 50:
+        raise ValueError(f"reference {label}: {len(I)} residues shared with the entry (< 50)")
+    X = np.asarray(arrays["beads"], np.float64)[I]; Y = np.asarray(z["ref_xyz"], np.float64)[J]
+    R, t = kabsch(X, Y)
+    rms = float(np.sqrt(((X @ R.T + t - Y) ** 2).sum(1).mean()))
+    if rms > tol:
+        raise ValueError(f"reference {label}: rms deviation {rms:.3f} nm > {tol} nm on {len(I)} residues (another structure?)")
+    return R, t, dict(reference=label, ref_structure=str(z["ref_structure"]), shared=len(I), of_reference=int(len(z["ref_acc"])),
+                      rms_nm=round(rms, 5))
+
+
+def move_entry(e, R, t):
+    """the entry moved rigidly (x -> x R^T + t): positions, trees, blobs, coarse residues and the source -> entry frame"""
+    a = dict(e["arrays"])
+    for k in ("beads", "st_c", "blob_c", "coarse_xyz"):
+        x = np.asarray(a[k], np.float64).reshape(-1, 3)
+        a[k] = (x @ R.T + t).astype(np.float32)
+    a["frame_R"] = (R @ np.asarray(a["frame_R"], np.float64)).astype(np.float32)
+    a["frame_t"] = (R @ np.asarray(a["frame_t"], np.float64) + t).astype(np.float32)
+    m = dict(e["meta"])
+    C, Rr = np.asarray(a["st_c"], np.float64), np.asarray(a["st_r"], np.float64)
+    m["bounding_r"] = round(float((np.linalg.norm(C, axis=1) + Rr).max()), 3) if len(Rr) else 0.0
+    return dict(arrays=a, meta=m)
+
+
+def framed_entry(e, z, label=""):
+    """library.unified.frames: entry e moved into the frame of reference z -> (entry, info); membrane entries refused
+    (their frame is the membrane slab)"""
+    if e["meta"].get("membrane") == "TM":
+        raise ValueError(f"frames: {e['meta']['id']} is a membrane entry (slab frame), not re-framed")
+    accs = str(e["meta"].get("accs", "")).split(";")
+    R, t, info = fit_reference(e["arrays"], accs, z, label)
+    out = move_entry(e, R, t)
+    out["meta"]["frame_ref"] = json.dumps(info, sort_keys=True)
+    return out, info
+
+
+def composite_entry(base, z, ident, label=""):
+    """library.unified.composites: base entry + the added beads of reference z carried into the base frame -> (entry,
+    info)"""
+    accs = str(base["meta"].get("accs", "")).split(";")
+    R, t, info = fit_reference(base["arrays"], accs, z, label)            # base -> reference
+    X = (np.asarray(z["add_xyz"], np.float64) - t) @ R                    # reference -> base (inverse)
+    kd = np.asarray(z["add_kind"], np.int8) if "add_kind" in z.files else np.zeros(len(X), np.int8)
+    b = base["arrays"]
+    nch = int(np.asarray(b["chain"]).max()) + 1 if len(b["chain"]) else 0
+    rc, rr = sphere_tree(X, per=30)
+    a = dict(b)
+    a.update(beads=np.concatenate([np.asarray(b["beads"], np.float32), X.astype(np.float32)]),
+             kind=np.concatenate([np.asarray(b["kind"], np.int8), kd]),
+             chain=np.concatenate([np.asarray(b["chain"], np.int16), np.full(len(X), nch, np.int16)]),
+             resnum=np.concatenate([np.asarray(b["resnum"], np.int32), np.zeros(len(X), np.int32)]),
+             plddt=np.concatenate([np.asarray(b["plddt"], np.float32), -np.ones(len(X), np.float32)]),
+             tm=np.concatenate([np.asarray(b["tm"], bool), np.zeros(len(X), bool)]),
+             st_c=np.concatenate([np.asarray(b["st_c"], np.float32), rc.astype(np.float32)]),
+             st_r=np.concatenate([np.asarray(b["st_r"], np.float32), rr.astype(np.float32)]))
+    from scipy.spatial import cKDTree
+    dmin = cKDTree(np.asarray(b["beads"], np.float64)).query(X)[0] if len(X) and len(b["beads"]) else np.zeros(len(X))
+    m = dict(base["meta"])
+    C, Rr = np.asarray(a["st_c"], np.float64), np.asarray(a["st_r"], np.float64)
+    m.update(id=ident, src=f"composite:{m.get('id')}+{label}", accs=f"{m.get('accs', '')};", n_chain=int(m.get("n_chain", nch)) + 1,
+             n_explicit=len(a["beads"]), n_res=int(m.get("n_res", 0)) + len(X), n_spheres=len(Rr),
+             mass_kda=round(float(m.get("mass_kda", 0.0)) + len(X) * PRESET["res_da"] / 1e3, 3),
+             bounding_r=round(float((np.linalg.norm(C, axis=1) + Rr).max()), 3) if len(Rr) else 0.0)
+    info = dict(info, base=base["meta"]["id"], n_base=len(b["beads"]), n_added=len(X), added_spheres=len(rr),
+                added_min_dist_nm=round(float(dmin.min()), 3) if len(X) else None,
+                added_within_0p5nm=int((dmin < 0.5).sum()))
+    m["frame_ref"] = json.dumps(info, sort_keys=True)
+    return dict(arrays=a, meta=m), info
 
 
 def build_placeholder(acc, feat, P=PRESET, ident=None):

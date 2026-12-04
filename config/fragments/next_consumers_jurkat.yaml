@@ -37,9 +37,11 @@ preplaced:
   # rule: the assembly's complex species, else one copy per protein chain of the template structure on the subunit
   # species). CPX-2387 = Pol II 6DRD -> the assembly's Pol II CPX-7481; CPX-5989 = cohesin-STAG1 (chains SMC1A, SMC3,
   # RAD21, STAG1); CPX-5991 = cohesin-STAG2 (template chains SMC1A, SMC3, RAD21: STAG2 is not in the structure).
+  # The SA chain is the paralog group STAG1|STAG2: split in proportion to their pack-table copies (2026-12-04: STAG1
+  # alone was overdrawn, 10,937 consumed vs 1,889). The manifest step fails if any species here is overdrawn.
   consumed_as:
     CPX-2387: {CPX-7481: 1}
-    CPX-5989: {SMC1A: 1, SMC3: 1, RAD21: 1, STAG1: 1}
+    CPX-5989: {SMC1A: 1, SMC3: 1, RAD21: 1, "STAG1|STAG2": 1}
     CPX-5991: {SMC1A: 1, SMC3: 1, RAD21: 1}
   serial:
     builders:

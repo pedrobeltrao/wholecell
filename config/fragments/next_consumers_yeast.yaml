@@ -18,7 +18,9 @@
 #   pre-placed trees: context_params.pack_per 0 = the library entries' own trees (= pack.shapes source library); no
 #     engine/work/yc3d/pack_trees_15.npz is written.
 # The builder templates (and the engine's tRNA species) are entries of the packed library (pack / validation / export of
-# the pre-placed instances read it): library.unified.templates below = curated:<id> copies from nx_curated_v9_lib.
+# the pre-placed instances read it): library.unified.templates below = curated:<id> copies from nx_curated_v9_lib, except
+# ribosome_80S_RAC (2026-12-04): a composite of the library's ribosome_80S entry + the RAC beads (library.unified.composites,
+# next_structures_yeast.yaml), so its first beads are the ribosome_80S entry's (rac.decorate / rac_spheres n0 rule).
 library:
   unified:
     templates: [ribosome_80S_RAC, F_actin, TPM1_coil, MT_tubulin, gTuRC_cyto, gTuRC_nuc, CP_cap, ATP_dimer, Lsp1_dimer,
@@ -111,7 +113,10 @@ preplaced:
       params: {seed: 41}
     - name: atp_synthase
       builder: core.atp_synthase_dimers
-      params: {seed: 7, region: mem_MITO_IM}
+      # 2026-12-04: the dimer = two copies of the assembly's ATP synthase species (Complex Portal CPX-3281, 8F39; one
+      # rule with Jurkat CPX-6151), posed on the v9 dimer template ATP_dimer (8F39 on 4B2Q, Davies 2012) by
+      # template_poses; placed / exported as monomer instances (v9: one ATP_dimer instance per dimer)
+      params: {seed: 7, region: mem_MITO_IM, monomer: CPX_3281_Mitochondrial_proton_transportin, dimer_template: ATP_dimer}
     - name: mtdna
       builder: core.mtdna_nucleoids
       params: {seed: 81}

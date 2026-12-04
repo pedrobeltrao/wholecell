@@ -42,6 +42,23 @@ library:
     pdb_dir: yeast_pdb_cache
     pdb_dirs_extra: [nx_yeast_pdb_extra, nx_yeast_pdb_homo, nx_pdb_assemblies_extra]
     orient: {NPC: ring_axis}            # the one orientation override (rows without an orient value; default auto)
+    # NPC (7N9F) FG segments (2026-12-04, DECISION: the FG mesh, 128 chains per pore, represents them; excluded volume
+    # counted once): their unobserved residues get NO blob on the NPC entry. Ranges = exactly what the fg_mesh builder
+    # threads (wholecell/preplaced/libframe.py fg_anchors): first FG residue (libframe.FG_YEAST) to the chain's lowest
+    # observed residue - 1 (7N9F: NSP1 589 / 637 by chain, NUP57 287, NUP49 270, NUP159 1103). In the 16 NSP1 chains
+    # anchored at 589, [1, 636] also drops 9 unthreaded residues of two internal gaps (608-609, 630-636). NUP159 1-387
+    # (beta-propeller, not threaded) keeps its blob. Per pore (r3, 2026-12-04): 59,104 residues / 128 blobs / 11,800 nm3
+    # of blob volume removed (blob volume 25,502 -> 13,702 nm3; the mesh threads 58,960 residues). Entry meta n_unbuilt.
+    no_blobs:
+      NPC: {P14907: [[1, 636]], P48837: [[1, 286]], Q02199: [[1, 269]], P40477: [[388, 1102]]}   # NSP1, NUP57, NUP49, NUP159
+    # nucleosome (1ID3 with its DNA I,J, machines.tsv keep_nucleic) stored in the frame of the v9 nucleosome entry
+    # (1ID3 beads - mean), the frame the yeast chromatin builders were written for (exact superposition of the entry's
+    # C-alphas, reference file made once by libframe.make_frame_reference)
+    frames: {nucleosome: plugins/yeast/preplaced/data/nucleosome_frame_reference.npz}
+    # ribosome_80S_RAC template (rac.decorate / mrna_threads.rac_spheres: beads = the ribosome_80S entry's, then the RAC
+    # beads) = the library's ribosome_80S entry + the 963 RAC beads of the v9 template (7Z3N RAC on 4V88) carried onto it
+    # by the 4V88 C-alphas (replaces the curated v9 copy, whose ribosome part was the v9 4V88 bead set)
+    composites: {ribosome_80S_RAC: {base: ribosome_80S, add: plugins/yeast/preplaced/data/ribosome_80S_RAC_reference.npz}}
     sifts: nx_yeast_sifts
     curated: nx_curated_v9_lib
     nproc: 16
