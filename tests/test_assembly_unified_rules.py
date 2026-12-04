@@ -244,6 +244,26 @@ def test_4_machine_from_pdb_list():
     assert a["mass_da"] == 2e4 + 3e4 + 3e4 + 3000 * U.NT_MASS_DA
 
 
+def test_4b_listed_machine_shared_subunit():
+    # rev. v8b (Pedro 2026-12-04): a listed machine is always built; its copies = the median rule on the inventory copies;
+    # a measured subunit used up by an earlier assembly (Pol II took all POLR2E) is raised (machine_shared_subunit)
+    st = _state({"A": (2e4, True, True, 5e4, "PA"), "B": (1.7e4, True, True, 5e4, "PB"), "C": (1.5e4, True, True, 5e4, "PC"),
+                 "E": (5.5e4, True, True, 2.5e4, "PE")})
+    st.free["E"] = 0.0                                  # used up by an earlier machine
+    _entry(st, "7pol", [_chain("A", "PA"), _chain("B", "PB"), _chain("C", "PC"), _chain("E", "PE")], title="POL I")
+    a, out = U.pdb_machine(st, "POL1", "7pol", "copies_rule")
+    assert a is not None and a["copies"] == 18500.0 and "E" in a["sub"], out    # median(20k, 17k, 15k, 55k) on the inventory
+    sh = [x for x in st.ledger if x["kind"] == "raise" and x["rule_id"] == "machine_shared_subunit"]
+    assert len(sh) == 1 and sh[0]["gene"] == "E" and abs(sh[0]["delta_copies"] - 18500.0) < 1e-6
+    assert any(x["rule_id"] == "median_rule" and x["gene"] == "C" for x in st.ledger if x["kind"] == "raise")
+    # a Complex Portal-style assembly (copies_rule without machine) keeps the strict leftover rule
+    s2 = _state({"A": (2e4, True, True, 5e4, "PA"), "B": (1.7e4, True, True, 5e4, "PB"), "C": (1.5e4, True, True, 5e4, "PC"),
+                 "E": (5.5e4, True, True, 2.5e4, "PE")})
+    s2.free["E"] = 0.0
+    r = s2.copies_rule([(g, 1.0, [g]) for g in "ABCE"], "cpx")
+    assert r["n"] == 0.0 and r["limited_by"] == "E" and "used up" in r["why"]
+
+
 def test_5_compartment_check_on_machines():
     st = _state({"A": (1000, True, True, 5e4, "PA", "cytosol"), "B": (1000, True, True, 5e4, "PB", "mitochondrion")})
     _entry(st, "4mix", [_chain("A", "PA"), _chain("B", "PB")])

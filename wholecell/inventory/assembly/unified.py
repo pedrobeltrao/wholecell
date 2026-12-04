@@ -260,7 +260,7 @@ class UnifiedState(IngredientState):
         return [g for g in genes if not self.expressed.get(g, False)]
 
     # ---- copies rule (A5)
-    def copies_rule(self, units, label, record=True, rated=None):
+    def copies_rule(self, units, label, record=True, rated=None, machine=False):
         """units: list of (unit_id, stoich, [genes]) (a unit = a gene or a family of genes encoding the same protein).
         Every unit must be expressed (any of its genes); >= 2 measured unit types for a heteromeric assembly; copies =
         the median over the measured units (any gene measured) of free / stoich when >= outlier_min_measured (3) measured
@@ -296,10 +296,10 @@ class UnifiedState(IngredientState):
         stoich = {u: s for u, s, gs in units}
         avail0 = {u: _lsum(inv0.get(g, 0.0) for g in gen[u]) / stoich[u] for u in gen}
         if len(trusted) < int(ro["outlier_min_measured"]):   # 1-2 measured types: the limiting one, nothing left out
-            med = float(min(avail[u] for u in trusted))
+            med = float(min((avail0 if machine else avail)[u] for u in trusted))
             low = lambda u: False
         else:                                            # >= 3: the median; a measured unit > outlier_ratio below is left out
-            med = float(np.median([avail[u] for u in trusted]))
+            med = float(np.median([(avail0 if machine else avail)[u] for u in trusted]))
             med0 = float(np.median([avail0[u] for u in trusted]))
             low = lambda u: avail0[u] * float(ro["outlier_ratio"]) < med0
         out["median_trusted"] = med
@@ -314,8 +314,12 @@ class UnifiedState(IngredientState):
         # raise its MEASUREMENT allows (up to the copies, minus what earlier assemblies already raised for it); a unit
         # untouched so far is never limiting (as before), one used up by earlier assemblies limits (0 copies: not built)
         rg = getattr(self, "raised_g", {})
-        caps = {u: avail[u] + max(0.0, med - avail0[u] - _lsum(rg.get(g, 0.0) for g in gen[u]) / stoich[u])
-                for u in keep if u in rated and u not in untrusted}
+        if machine:                     # listed machines (Pedro 2026-12-04, v8b): always built; copies from the inventory
+            out["avail0"] = avail0      # median rule; a measured subunit short because earlier assemblies used it is raised
+            caps = {}                   # (pdb_machine: rule machine_shared_subunit)
+        else:
+            caps = {u: avail[u] + max(0.0, med - avail0[u] - _lsum(rg.get(g, 0.0) for g in gen[u]) / stoich[u])
+                    for u in keep if u in rated and u not in untrusted}
         lim = min(sorted(caps), key=lambda u: caps[u]) if caps else None
         if lim is not None and caps[lim] < med * (1 - 1e-12):
             med = float(caps[lim])
@@ -921,7 +925,7 @@ def pdb_machine(st, mid, pid, copies, comp_weights=None, membrane="", rated=None
         n, note = float(copies), "geometry count"
         raise_rule = {g: "geometry_count" for g in genes}
     else:
-        r = st.copies_rule(U, mid, rated=rated)
+        r = st.copies_rule(U, mid, rated=rated, machine=True)
         if r["n"] <= 0:
             return None, r["why"]
         n, note = r["n"], "median rule"
@@ -931,6 +935,23 @@ def pdb_machine(st, mid, pid, copies, comp_weights=None, membrane="", rated=None
             note += f"; left out (> {st.o['copies_rule']['outlier_ratio']}x below): {excl}"
             U = [u for u in U if u[0] not in excl]
             sp = species_without(sp, [g for g, f in chain_unit.items() if f in excl])
+        # listed machines are always built (Pedro 2026-12-04, v8b): the part of a measured subunit's shortfall that earlier
+        # assemblies caused (beyond its own measurement shortfall) is raised, rule machine_shared_subunit
+        shared_pg = 0.0
+        for f, sk, gs in U:
+            if f in r["untrusted"]:
+                continue
+            need = n * sk
+            short = need - _lsum(st.free.get(g, 0.0) for g in gs)
+            extra = short - max(0.0, need - _lsum(st.inv0.get(g, 0.0) for g in gs))
+            if extra > 1e-9:
+                inv = _lsum(st.inv0.get(g, 0.0) for g in gs)
+                for g in gs:
+                    d = extra * (st.inv0.get(g, 0.0) / inv if inv > 0 else 1.0 / len(gs))
+                    st.raise_(g, d, "machine_shared_subunit", f"{mid}: listed machine, subunit used by earlier assemblies", mid)
+                    shared_pg += pg(d, st.mass.get(g, 0.0))
+        if shared_pg > 0:
+            note += f"; shared subunits raised {shared_pg:.4f} pg"
     sub = _split_family(st, U, n)
     tm = any(st.ntm.get(g, 0) > 0 for g in sub)
     b = st.o["complex_portal"]["structure"].get("builder")
