@@ -54,7 +54,10 @@ def calibrate_r(names, mass_kda, vox, n=40, seed=0):
     rng = np.random.default_rng(seed); idx = rng.choice(len(names), min(n, len(names)), replace=False)
     rs = np.arange(0.0, 1.5, 0.05); ratios = []
     for i in idx:
-        b = lib_beads(names[i]); lo = b.min(0) - 2; dims = np.ceil((b.max(0) + 2 - lo) / vox).astype(int) + 1
+        b = lib_beads(names[i])
+        if not len(b):                                   # fully disordered unified entries: blobs only, no explicit beads
+            continue
+        lo = b.min(0) - 2; dims = np.ceil((b.max(0) + 2 - lo) / vox).astype(int) + 1
         if np.prod(dims) > 4e7: continue
         g = np.ones(dims, bool); ij = np.floor((b - lo) / vox).astype(int); g[ij[:, 0], ij[:, 1], ij[:, 2]] = False
         d = ndimage.distance_transform_edt(g) * vox

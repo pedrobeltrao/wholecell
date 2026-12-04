@@ -25,6 +25,7 @@ library:
   unified:
     templates: [ribosome_80S_RAC, F_actin, TPM1_coil, MT_tubulin, gTuRC_cyto, gTuRC_nuc, CP_cap, ATP_dimer, Lsp1_dimer,
                 Pil1_dimer, Vac8_Nvj1, RVS161_RVS167_het,
+                Arp23,  # Arp2/3 branch template of the actin-patch builder (assembly v8c builds no Arp2/3 complex: 0 placed, shape only)
                 ACT1,   # actin the cable / patch builders return to the pool (assembly_v3: the F-actin reserve leaves no ACT1 species; a species row wins)
                 # tRNA species the engine requests itself (wc3d.expected_totals -> trna_species; Boltz-2 isoacceptors)
                 tRNA, tRNA_Ala_AGC, tRNA_Ala_UGC, tRNA_Arg_ACG, tRNA_Arg_CCG, tRNA_Arg_CCU, tRNA_Arg_UCU, tRNA_Asn_GUU,
