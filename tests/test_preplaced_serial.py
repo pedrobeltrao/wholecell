@@ -97,6 +97,30 @@ def test_amphiphysin_pool_heterodimer():
         assert np.allclose(ctx.exp3.expected.values, after, atol=1e-6), (rows, ctx.exp3.expected.values)
 
 
+def test_take_subunits():
+    """rule SUBUNIT POOL (yeast actin patches, r4): Arp2/3-like complexes from subunit chains held by any species row:
+    monomers first, then the other rows in proportion; a taken row's other chains go to their monomers; per-gene chain
+    totals drop by exactly n x stoich"""
+    from plugins.yeast.preplaced import cortex
+    ing = pd.DataFrame(dict(ing_id=["A", "B_C_het", "C", "B__homo2", "D_A_het", "D"],
+                            genes=["A", "B;C", "C", "B", "D;A", "D"], stoich=["1", "1;1", "1", "2", "1;1", "1"]))
+    exp3 = pd.DataFrame(dict(lib_id=list(ing.ing_id), ing_id=list(ing.ing_id), region=["cytosol"] * 6,
+                             expected=[3.0, 10.0, 1.0, 4.0, 6.0, 0.0]))
+    ctx = serial.Context(exp3=exp3, log=lambda *a: None, ing=ing)
+    comp = cortex._composition(ctx)
+
+    def chains(g):
+        return sum(float(r.expected) * comp.get(r.ing_id, {r.ing_id: 1.0}).get(g, 0) for r in ctx.exp3.itertuples())
+    before = {g: chains(g) for g in "ABCD"}
+    assert np.isclose(cortex.subunits_available(ctx, {"A": 1, "B": 1, "C": 1}), 9.0)     # A 3 + 6 held
+    cortex.take_subunits(ctx, {"A": 1, "B": 1, "C": 1}, 5)
+    for g, d in (("A", 5), ("B", 5), ("C", 5), ("D", 0)):
+        assert np.isclose(before[g] - chains(g), d), (g, before[g], chains(g))
+    e = ctx.exp3.set_index("ing_id").expected
+    assert np.isclose(e["A"], 0.0) and np.isclose(e["D_A_het"], 4.0) and np.isclose(e["D"], 2.0)   # 2 A from D_A: 2 D free
+    assert (ctx.exp3.expected >= -1e-9).all()
+
+
 def test_yeast_registry_and_order():
     import yaml
     from wholecell.preplaced import builders  # noqa: F401

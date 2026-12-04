@@ -2,6 +2,8 @@
 # Changed: wrapped as the registered preplaced_context "yeast.s3"; the inventory tables are read as scripts/_common.py
 # load_inventory did; nothing else. Next build (2026-12-04): ctx.cfg / ctx.bdir set (config data paths and the build's
 # packed library for the derived pre-placement geometry, wholecell/preplaced/libframe.py).
+# Changed (next build r4, 2026-12-04): oligo_map self entries of the unified assembly are not divided by k in
+# expected_totals (homo-oligomer copies are already oligomers; r3 halved / quartered them).
 """Yeast context of the serial pre-placed stage (wholecell/preplaced/serial.py): what the vendored stage 3 sets up
 before its pre-pass, unchanged and in the same order:
 
@@ -57,7 +59,11 @@ def context(cfg, bdir, params):
     inv_dir = f"{C.RESULTS}/inventory"                                       # _common.load_inventory
     ing = pd.read_csv(f"{inv_dir}/ingredients.csv")
     oligo_map = {k: tuple(v) for k, v in json.load(open(f"{inv_dir}/oligo_map.json")).items()}
-    exp3 = wc3d.expected_totals(ing, oligo_map)
+    # r4 fix (2026-12-04): the unified assembly writes self entries {ing_id: [ing_id, chains]} whose ingredient copies are
+    # already oligomers (v9: {gene: [<gene>_oligo, k]} with copies in chains); expected_totals divides by k, so every
+    # v8c homo-oligomer lost a factor k (r3: 4.95 M -> 2.37 M instances). Self entries are not divided (k = 1 here;
+    # ctx.oligo_map keeps the chains per instance).
+    exp3 = wc3d.expected_totals(ing, {k: v for k, v in oligo_map.items() if v[0] != k})
     log("expected per region:", exp3.groupby("region").expected.sum().round(0).to_dict())
     dropped = exp3[~exp3.region.isin(t3.REGION_NAMES)].groupby("region").expected.sum()
     log("not packed:", dropped.round(0).to_dict())

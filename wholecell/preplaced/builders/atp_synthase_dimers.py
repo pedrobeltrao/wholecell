@@ -12,6 +12,13 @@
 # two copies of it (monomer_dimer), posed on a dimer template made of copies of the same structure when one exists
 # (params.dimer_template; yeast ATP_dimer = 8F39 on 4B2Q: template_poses) or else by dimer_model (Jurkat). The yeast
 # prims path with params.monomer exports monomer instances; without it (v9 config) it is unchanged. No CPX-6151 default.
+# Changed (next build r4, 2026-12-04): yeast r3 placed 0 dimers. Cause: the slab TM rule (|z| < tm_slab_nm = 2 nm of the
+# monomer frame: 851 beads per 8F39 monomer vs 566 TM-flagged; the extra beads are lipid-facing beads at the slab edge,
+# 2.8 nm median lateral radius) puts beads up to ~2.6 nm (median per-site maximum) from the curved crista-rim midsurface,
+# so tm_tol_nm 2.5 (the v9 value, set for the v9 ATP_dimer TM flags) failed every rim site. One rule for both cells now:
+# slab TM beads, tm_tol_nm 4.5 (Jurkat's value since B6b; yeast config sets it) -> 72% of the yeast rim sites pass
+# (v9 ATP_dimer: 71%). The prims path with params.monomer now has the same placed guard as the lamellae path
+# (placed_guard, possible = min(requested, rim sites)); the v9 path (no params.monomer) is unchanged.
 """ATP synthase dimer rows on the cristae rims (serial pre-placed builder `core.atp_synthase_dimers`).
 
 Dimers sit on the rim of a crista, one every SPACING nm along it, ridge along the rim tangent: library x -> crista
@@ -190,7 +197,7 @@ def _make_clear(K):
     return clear
 
 
-def place_prims(ctx, n_max, seed, params, log=print):
+def place_prims(ctx, n_max, seed, params, log=print, stats=None):
     """yeast: rows on the rims of the crista prims (= atp_dimers.place; seed = the resolved integer).
     v9 (no params.monomer): the dimer is the library type params.lib_id (ATP_dimer), one instance per dimer.
     params.monomer (next build): the dimer is two copies of the monomer species posed by monomer_dimer (template or
@@ -248,6 +255,8 @@ def place_prims(ctx, n_max, seed, params, log=print):
             pos.append(centre); quat.append(qq); mats.append(Rm.copy())
     log(f"ATP synthase dimers: {len(pos)} on cristae rims ({len(pos) / max(n_try, 1):.0%} of {n_try} rim sites tried; "
         f"{2 * len(pos)} monomers of {2 * n_max})")
+    if stats is not None:
+        stats.update(rim_sites_tried=int(n_try), placed_dimers=len(pos))
     if mono:                                  # monomer instances of the species (two per dimer)
         f = _finish(pos, mats, poses, stc, str_, dinfo)
         return dict(atp_pos=f["pos"], atp_q=f["quat"], li_atp=li, atp_dimer_pos=f["dimer_pos"], atp_dimer_q=f["dimer_q"])
@@ -811,6 +820,8 @@ def placed_guard(n_placed, n_max, info, params, log=print):
     cap = None
     if info.get("rim_length_traced_um") is not None:
         cap = int(float(info["rim_length_traced_um"]) * 1e3 // spacing)
+    elif info.get("rim_sites_tried") is not None:       # prims (yeast): the rim sites tried (all sites unless n_max was reached)
+        cap = int(info["rim_sites_tried"])
     possible = min(n_max, cap) if cap is not None else n_max
     out = dict(requested_dimers=int(n_max), rim_capacity_dimers=cap, possible_dimers=int(possible),
                placed_frac_of_possible=round(n_placed / possible, 4) if possible else None,
@@ -833,7 +844,12 @@ def build(ctx, params):
     if rims == "prims":                      # yeast (v9: monomer pool of the v9 species MONOMER, dimer type ATP_dimer)
         mono = params.get("monomer", MONOMER)
         im = (exp3.ing_id == mono) & (exp3.region == params.get("region", "mem_MITO_IM"))
-        dim = place_prims(ctx, int(exp3.loc[im, "expected"].sum() // 2), ctx.seed(params.get("seed", 7)), params, log=ctx.log)
+        n_max = int(exp3.loc[im, "expected"].sum() // 2)
+        st = {}
+        dim = place_prims(ctx, n_max, ctx.seed(params.get("seed", 7)), params, log=ctx.log, stats=st)
+        if params.get("monomer"):                # next build: the guard of the lamellae path (v9 path unchanged)
+            st.update(placed_guard(st["placed_dimers"], n_max, st, params, log=ctx.log))
+            ctx.state["atp_synthase"] = st
         ctx.pre.update(dim)
         n_mono = len(dim["atp_pos"]) if "atp_dimer_pos" in dim else 2 * len(dim["atp_pos"])   # monomer / dimer instances
         ctx.consume([mono], n_mono)
