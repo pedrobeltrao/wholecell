@@ -49,11 +49,23 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
+# next build (2026-12-03): engine constants a layout may set, exported before any engine module is imported (the
+# vendored modules read them at import): tile_nm -> tiles3d / webenc / contacts TILE (unified_v1: 500 nm tiles; the
+# engine default is the v9 200 nm), pack_per -> wc3d.PACK_PER (0 = the library's own trees). Absent = v9 values.
+ENGINE_ENV = (("tile_nm", "YC_TILE_NM"), ("pack_per", "YC_PACK_PER"))
+
+
+def engine_constants(E):
+    """{env var: value} of the engine constants set by the layout (ENGINE_ENV)"""
+    return {env: str(E[k]) for k, env in ENGINE_ENV if E.get(k) is not None}
+
+
 def layout(bdir, params):
     E = resolve_layout(params.get("engine") or {}, bdir)
     for k in ("root", "work", "lib", "pdb", "code"):
         if not E.get(k):
             raise SystemExit(f"plugin step params.engine.{k} is required (config anchor yeast_engine)")
+    os.environ.update(engine_constants(E))
     return E
 
 
@@ -67,6 +79,7 @@ def environ(E, extra=None):
                NUMBA_CACHE_DIR=os.path.join(E["work"], "numba_cache"), PYTHONDONTWRITEBYTECODE="1")
     if E.get("inputs"):
         out["YC_INPUTS"] = E["inputs"]
+    out.update(engine_constants(E))                      # next build: tile size / packing trees of the vendored scripts
     out.pop("PYTHONPATH", None)
     out.update(extra or {})
     return out
@@ -410,6 +423,13 @@ def engine_view(cfg, bdir, p):
 ENGINE_TILE_KEYS = ("types", "pos", "quat", "job_lib", "job_region", "job_n", "job_placed", "mrna_pts", "mrna_off", "overflow")
 
 
+class _Dict(dict):
+    """a dict with the npz `.files` attribute (_engine_tile input)"""
+    @property
+    def files(self):
+        return list(self)
+
+
 def _engine_tile(z, dst):
     """core pack tile -> engine raw tile file (same instance arrays; empty in-tile mRNA unless the core tile has them)"""
     import numpy as np
@@ -439,8 +459,17 @@ def engine_pack_view(cfg, bdir, p):
     if [str(x) for x in libs] != lib_ids:
         raise SystemExit("pack/libs.json order differs from preplaced/serial/lib_ids.npy")
     rows = []
+    done = json.load(open(os.path.join(bdir, "pack", "pack_done.json")))
+    subset = set(done.get("subset") or [])               # small test build (pack.subset): the other tiles are empty here
+    empty = dict(types=np.zeros(0, np.int32), pos=np.zeros((0, 3), np.float32), quat=np.zeros((0, 4), np.float32),
+                 job_lib=np.zeros(0, np.int32), job_region=np.zeros(0, np.int16), job_n=np.zeros(0, np.int32),
+                 job_placed=np.zeros(0, np.int32), overflow=np.array(False))
     for i, nm in enumerate(names):
         f = os.path.join(bdir, "pack", "tiles", f"{i}.npz")
+        if subset and i not in subset:
+            _engine_tile(_Dict(empty), os.path.join(raw, f"{nm}.npz"))
+            rows.append((i, 0, 0, False, 0.0, 0, 0, 0))
+            continue
         z = np.load(f)
         dst = os.path.join(raw, f"{nm}.npz")
         if all(k in z.files for k in ENGINE_TILE_KEYS):

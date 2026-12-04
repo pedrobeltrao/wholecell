@@ -30,6 +30,8 @@ from wholecell.registry import register
 def _engine(E, bdir):
     from plugins.yeast.assembly import engine_env
     E = {k: (os.path.join(bdir, v.split(":", 1)[1]) if isinstance(v, str) and v.startswith("build:") else v) for k, v in E.items()}
+    from plugins.yeast.bridge import engine_constants
+    os.environ.update(engine_constants(E))               # engine tile size / trees (next build), before the engine imports
     engine_env(E)
     import importlib
     return importlib.import_module

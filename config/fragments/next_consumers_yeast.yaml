@@ -36,6 +36,7 @@ preplaced:
   serial:
     context_params:
       pack_per: 0                  # library pack of the pre-placed context = the library's own (adaptive) trees
+      engine: {tile_nm: 500.0, pack_per: 0}   # merged into yeast.yaml's *yeast_engine layout: the unified_v1 tile size (YC_TILE_NM)
     # = the yeast.yaml list; one change: the Cvt builder places the unified assembly's Ape1 dodecamer / Ams1 dimer species
     # (v9 library types APE1_oligo / AMS1_oligo, engine constants of cvt.py)
     builders:
@@ -158,6 +159,8 @@ plugin_steps:
         inputs: "{yeast_root}/inputs"
         seed: 0
         nproc: 8
+        pack_per: 0                  # vendored engine: the library's own trees (YC_PACK_PER; bridge.ENGINE_ENV)
+        tile_nm: 500.0               # vendored engine: the unified_v1 tile size (YC_TILE_NM; engine default 200 = v9)
       data: yeast_pipeline_data
       read_set: plugins/yeast/data/pipeline_data_read_set.txt
       pdb: yeast_pdb_cache

@@ -22,7 +22,7 @@ from config import WEB_OUT, WORK, NPROC
 
 OUT = f"{WORK}/contacts"
 GAPS = (2.0, 5.0, 10.0)
-TILE = 200.0
+TILE = float(__import__("os").environ.get("YC_TILE_NM", "200"))   # next build: YC_TILE_NM (wholecell plugins/yeast/bridge.py ENGINE_ENV)
 H = 25.0                   # cell size >= 2 * max sphere radius (7.3 nm) + max gap
 
 
