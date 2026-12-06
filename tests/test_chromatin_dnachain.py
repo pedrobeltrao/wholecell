@@ -140,7 +140,7 @@ def test_junction():
     lb = a["beads"][a["boff"][k]:]
     tot = lbp[k] + 1 + a["unwrap_out"][k] + a["unwrap_in"][k]
     # region 2 = nucleosomes m-1 .. n-1, nucleosome 0 fixed; region 1 (cores + other beads) as obstacles
-    C = a["pos"][:m - 1]; Nn = np.einsum("nij,j->ni", a["Rm"][:m - 1], g["nrm"])
+    C = a["pos"][:m - 1]; Nn = a["Rm"][:m - 1]                     # exact cores of the placed region
     b = D.run(SEED + 1, lbp[m - 1:], guide[m - 1:], field, C, Nn, PARAMS, g, u0=u0[m - 1:],
               obstacle_beads=a["beads"][:a["boff"][k]], first=(a["Rm"][m - 1], a["pos"][m - 1]), prev_link=(lb, a["beads_sb"][a["boff"][k]:], tot))
     assert np.allclose(b["pos"][0], a["pos"][m - 1]) and np.allclose(b["Rm"][0], a["Rm"][m - 1])

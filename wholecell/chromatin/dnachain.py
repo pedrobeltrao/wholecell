@@ -705,7 +705,8 @@ def run(seed, linker_bp, guide, field, obstacles_pos=(), obstacles_nrm=(), param
         obstacle_beads=None, obstacle_spheres=None, first=None, prev_link=None, box=None):
     """python driver: builds the grid (over `box` = (lo, hi), else the guide bbox + margin + leash), inserts the fixed
     obstacles and grows the chain.
-      obstacles_pos / _nrm   other nucleosomes (tail-free cores: centre + disc normal in world frame)
+      obstacles_pos / _nrm   other nucleosomes (tail-free cores): centre + rotation matrix (m,3,3) = the exact core of
+                             placed chromatin, or centre + disc normal (m,3) (ring phase arbitrary: cores of another model)
       obstacle_beads         (m, 3) DNA beads of other chromatin (radius R_BEAD)
       obstacle_spheres       (C (m, 3), R (m,)) any other fixed spheres (membrane proteins, spindle, ...)
       first                  (R (3, 3), t (3,)): nucleosome 0 is fixed at this pose (region junction)
@@ -729,7 +730,12 @@ def run(seed, linker_bp, guide, field, obstacles_pos=(), obstacles_nrm=(), param
     cap = nob * 13 + N * 13 + nb_est + nbo + nsp + npl + 10000
     G = new_grid(lo, hi, 6.5, cap)
     if nob:
-        C, kinds = puck_spheres(np.asarray(obstacles_pos, np.float64), np.asarray(obstacles_nrm, np.float64))
+        on = np.asarray(obstacles_nrm, np.float64)
+        if on.ndim == 3:            # rotation matrices: the exact tail-free cores of placed chromatin
+            C = np.ascontiguousarray((np.einsum("nij,sj->nsi", on, g["sph"]) + np.asarray(obstacles_pos, np.float64)[:, None]).reshape(-1, 3))
+            kinds = np.tile(np.r_[0, np.full(len(g["sph"]) - 1, 2)], len(on)).astype(np.int8)
+        else:                       # disc normals only (cores of another model): ring phase arbitrary
+            C, kinds = puck_spheres(np.asarray(obstacles_pos, np.float64), on)
         add_spheres(G, C, kinds)
     if nbo:
         P = np.ascontiguousarray(obstacle_beads, np.float64)

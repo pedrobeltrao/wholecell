@@ -321,7 +321,8 @@ def build_sources(cfg, bdir, lib_dir, log=print):
     table = [("polysome_mrna", "poly_mrna", "poly_mrna_off", 4, 0), ("mrna", "mrna_pts", "mrna_off", 4, 0),
              ("fg_repeats", "fg_pts", "fg_off", 6, 5), ("prerrna", "prerrna_pts", "prerrna_off", 6, 4),
              ("pol2rna", "pol2rna_pts", "pol2rna_off", 6, 0), ("rdna", "rdna_pts", "rdna_off", 5, 0),
-             ("pol2dna", "pol2dna_pts", "pol2dna_off", 5, 0), ("mtdna", "mtdna_pts", "mtdna_off", 5, 0)]
+             ("pol2dna", "pol2dna_pts", "pol2dna_off", 5, 0), ("mtdna", "mtdna_pts", "mtdna_off", 5, 0),
+             ("nucdna", "nucdna_pts", "nucdna_off", 5, 0)]          # next build: real linker DNA of the yeast arms
     for name, kp, ko, sec, xk in table:
         if kp in keys and ko in keys and name not in skip:
             srcs.append(ThreadSource(name, sec, Z[kp], Z[ko], xk)); used_names.add(name)
@@ -339,6 +340,13 @@ def build_sources(cfg, bdir, lib_dir, log=print):
             keep = np.ones(len(z["pts"]), bool); keep[np.load(b["drop_npy"])] = False
         sec, xk = (6, 0) if "nascent" in nm else ((5, 0) if "dna" in nm else (4, 0))
         srcs.append(ThreadSource(nm, sec, z["pts"], z["off"], xk, keep)); used_names.add(nm)
+    # next build (2026-12-06, DNA-constrained chromatin): the placement stores the linker DNA itself (yeast pre nucdna_*,
+    # Jurkat beads module linker_dna*); those polylines are drawn as threads above and the schematic Hermite linkers are
+    # not made for the same nucleosomes
+    real_nuc = "nucdna_pts" in keys
+    real_inst = any(str(b.get("name", "")).startswith("linker_dna") for b in man.get("beads", []) or [])
+    if real_inst:
+        log("   linker DNA: real linker beads (beads module linker_dna), no Hermite linkers for instance sets")
     if pc.get("linker_dna", True) and "linker_dna" not in skip:
         ends = None
         def _ends(lib_name):
@@ -352,6 +360,8 @@ def build_sources(cfg, bdir, lib_dir, log=print):
         if os.path.exists(lp):
             lib_ids = [str(x) for x in np.load(lp)]
         for g in ("nuc", "rnuc"):
+            if g == "nuc" and real_nuc:
+                continue
             if all(f"{g}_{k}" in keys for k in ("pos", "q", "chain", "brk")):
                 li = int(Z["li_nuc"]) if "li_nuc" in keys else None
                 lname = lib_ids[li] if (lib_ids is not None and li is not None and li < len(lib_ids)) else "nucleosome"
@@ -361,6 +371,8 @@ def build_sources(cfg, bdir, lib_dir, log=print):
         for d in man.get("drops", []) or []:
             drops.setdefault(d["target"], []).append(d)
         for inst in man.get("instances", []) or []:
+            if real_inst:
+                break
             z = np.load(inst["npz"], mmap_mode="r")
             if not {"lib_ids", "types", "pos", "quat", "chain", "brk"} <= set(z.files):
                 continue

@@ -3,6 +3,7 @@
 #         rdna_chromatin call @ e3b7448
 # Changed: registered serial builders (one per block); stream numbers are params. Numerics: pipeline/rdna.py,
 # wc3d.rdna_chromatin, pol2.py, origins.py, chromatin_sites.py, trna_telomeres.py (unchanged).
+# Changed (next build, 2026-12-06): _thin_nucleosomes also thins the linker DNA (nucdna_*) and chromatin_sites avoids it.
 # Changed (next build, 2026-12-04): params.pol_reference of yeast.rdna_transcription / yeast.pol2: the polymerase
 # elongation frame derived on the PDB-built library entry (wholecell/preplaced/libframe.py polymerase_frame) instead of
 # the vendored rdna.pol_frame, which needs the entry to BE the v9 structure (4C2M / 1WCM beads - their mean). Absent (v9):
@@ -49,7 +50,16 @@ def _pol_frame(ctx, rdna, lib_id, ref):
 
 def _thin_nucleosomes(pre, keep):
     nb = pre["nuc_brk"].copy(); nb[np.r_[False, ~keep[:-1]] & keep] = 1
-    for key in ("nuc_pos", "nuc_q", "nuc_chain", "nuc_bp"):
+    if "nucdna_off" in pre:            # next build: linker DNA of link i (nucleosome i -> i+1) survives if both are kept
+        off = pre["nucdna_off"]; n = len(keep)
+        kl = keep & np.r_[keep[1:], False]
+        if "nuc_link_level" in pre:
+            pre["nuc_link_level"] = np.where(kl, pre["nuc_link_level"], -1).astype(np.int8)
+        cnt = np.where(kl, np.diff(off), 0)[keep]
+        pts = pre["nucdna_pts"]
+        sel = np.concatenate([np.arange(off[i], off[i + 1]) for i in np.flatnonzero(kl)]) if kl.any() else np.zeros(0, np.int64)
+        pre["nucdna_pts"] = pts[sel]; pre["nucdna_off"] = np.r_[0, np.cumsum(cnt)]
+    for key in ("nuc_pos", "nuc_q", "nuc_chain", "nuc_bp", "nuc_bp_placed", "nuc_link_level", "nuc_h1", "nuc_guide"):
         if key in pre:
             pre[key] = pre[key][keep]
     pre["nuc_brk"] = nb[keep]
@@ -136,7 +146,7 @@ def chromatin_sites(ctx, params):
     nucp = exp3.region == "nucleoplasm"
     gtx, gpx, gqx = ctx.pre_instances()
     XC, XR = ctx.emit(gtx, gpx, gqx)
-    beads = np.concatenate([pre[k] for k in ("pol2dna_pts", "pol2rna_pts", "rdna_pts", "prerrna_pts") if k in pre])
+    beads = np.concatenate([pre[k] for k in ("pol2dna_pts", "pol2rna_pts", "rdna_pts", "prerrna_pts", "nucdna_pts") if k in pre])
     rt, tf_counts = chs.place(cell, lp, pre, exp3[nucp].groupby("lib_id").expected.sum().to_dict(),
                               (np.concatenate([XC, FGC, beads]), np.concatenate([XR, FGR, np.full(len(beads), 1.0)])),
                               seed=params.get("seed", 53), log=log)
