@@ -87,6 +87,11 @@ preplaced:
     - name: chromatin_sites
       builder: yeast.chromatin_sites
       params: {seed: 53, loci: true, loci_seed: 59}
+    # 2026-12-06 (DNA-constrained chromatin): HHO1 on every nucleosome the placement flagged bound (closed stem), after
+    # the pol2 / origins thinning (plugins/yeast/preplaced/dna_chromatin.py); placed copies leave the free pool
+    - name: linker_histone
+      builder: yeast.linker_histone
+      params: {seed: 61, lib_id: HHO1}
     - name: microtubule_pools
       builder: core.microtubule_pools
       params:
