@@ -64,7 +64,10 @@ preplaced:
       params: {seed: 71, ring_spc110_per_nuclear_ring: 14}
     - name: chromatin
       builder: yeast.rabl_chromatin
-      params: {seed: 5}
+      # 2026-12-07: all arms relaxed in one batched call (GPU relaxation, relax_gpu.PROTOCOL eps 5 kT / 600 sweeps,
+      # the same module and protocol as the Jurkat chromatin v9); runs in the GPU env interpreter (cupy) through the
+      # subprocess bridge; needs an NVIDIA GPU (~10 min). plugins/yeast/preplaced/dna_chromatin.py
+      params: {seed: 5, relax: {impl: wholecell.chromatin.relax_gpu, python: "{yeast_python}"}}
     - {name: spindle_pools, builder: yeast.spindle_pools}
     - name: pore_receptors
       builder: core.npc_receptors
