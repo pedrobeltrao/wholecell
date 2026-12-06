@@ -664,6 +664,25 @@ def _index_outside(p, libs, T_, keep):
     _atomic(p.path("index_drops.tsv"), lambda tmp: D.to_csv(tmp, sep="\t", index=False))
 
 
+def _bead_tile_ids(pts, lo0, TILE, M, chunk=50_000_000):
+    """_tile_ids(floor((pts - lo0) / TILE)) in row chunks (same float64 arithmetic, identical result): the linker DNA
+    beads of the chromatin v9 (2026-12-07, ~0.7 G points) would otherwise need ~60 GB of float64 / int64 temporaries"""
+    out = np.empty(len(pts), np.int64)
+    for a in range(0, len(pts), chunk):
+        out[a:a + chunk] = _tile_ids(np.floor((pts[a:a + chunk] - lo0) / TILE).astype(np.int64), M)
+    return out
+
+
+def _sorted_beads(pts, tid):
+    """beads inside a tile, sorted by tile (stable), and the per-tile offsets; as pts[k][o] with fewer copies"""
+    k = tid >= 0
+    pk = pts[k] if not k.all() else pts
+    tk = tid[k] if not k.all() else tid
+    del k
+    o = np.argsort(tk, kind="stable")
+    return pk[o], tk[o]
+
+
 def _tile_ids(tij, M):
     dims = M[["ti", "tj", "tk"]].values.max(0) + 2
     lut = -np.ones(dims, np.int64); lut[M.ti, M.tj, M.tk] = np.arange(len(M))
@@ -794,13 +813,14 @@ def step_index(cfg, bdir, kw):
             assert abs(float(zx["bead_radius"]) - float(z["bead_radius"])) < 1e-6, "bead radii differ"
             if bx.get("drop_npy"):
                 kx[np.load(bx["drop_npy"])] = False
-            pts = np.concatenate([pts, px[kx]]); print(f"extra RNA beads {bx['name']}: {int(kx.sum()):,}", flush=True)
-        tid = _tile_ids(np.floor((pts - lo0) / TILE).astype(np.int64), M)
-        k = tid >= 0; o = np.argsort(tid[k], kind="stable")
-        _npy_save(p.path("mrna_pts.npy"), pts[k][o].astype(np.float32))
-        _npy_save(p.path("mrna_off.npy"), np.searchsorted(tid[k][o], np.arange(len(M) + 1)))
+            px = px[kx] if not kx.all() else px
+            pts = np.concatenate([pts, px]); del px, zx; print(f"extra RNA beads {bx['name']}: {int(kx.sum()):,}", flush=True)
+        tid = _bead_tile_ids(pts, lo0, TILE, M)
+        ps_, ts_ = _sorted_beads(pts, tid); del pts, tid
+        _npy_save(p.path("mrna_pts.npy"), ps_.astype(np.float32, copy=False))
+        _npy_save(p.path("mrna_off.npy"), np.searchsorted(ts_, np.arange(len(M) + 1)))
         _json_save(p.path("mrna_meta.json"), dict(bead_radius=float(z["bead_radius"])))
-        print(f"RNA beads indexed: {int(k.sum()):,}", flush=True)
+        print(f"RNA beads indexed: {len(ts_):,}", flush=True)
 
 
 # ------------------------------------------------------------------ packing
