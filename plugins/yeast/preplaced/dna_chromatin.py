@@ -22,7 +22,14 @@ grows the nucleosome chain with real linker DNA:
   volume     8 nm field over the nucleus: allowed = nucleoplasm label; clearance = distance to the nearest membrane
              - HALF (bilayer half thickness), and outside the nucleolus sphere
   obstacles  the spheres placed before the chromatin (NPCs, spindle) and every arm segment grown before
-  relax      wholecell.chromatin.relax hook per segment (identity until the GPU relaxation is registered)
+  relax      without params.relax (yeast.yaml): wholecell.chromatin.relax hook per segment (identity until an
+             implementation is registered), as before. With params.relax (next build, 2026-12-07; the rabl_chromatin
+             builder's params, e.g. {impl: wholecell.chromatin.relax_gpu, python: "{yeast_python}"}): all segments are grown
+             first, then relaxed together in ONE relax.relax_batch call as one chain with breaks (level 3, no DNA between
+             segments), so every arm sees every other arm; fixed = the first and last nucleosome of each segment (as the
+             per-segment hook); field = the nucleus field with the non-chromatin obstacle spheres (NPCs, spindle,
+             kinetochores: OC / OR, which the grower avoided exactly) folded into the clearance (distance to the nearest
+             sphere surface; the relaxation has no sphere obstacles of its own).
 Outputs (pre): nuc_pos, nuc_q (entry frame), nuc_brk (segment starts + links placed freely, i.e. not physical),
 nuc_link_level (per nucleosome: level of the link to the next one, -1 at segment ends), nuc_bp_placed (sanitised dyads),
 nuc_guide (the guide point of each nucleosome; the relaxation's coarse path), nuc_h1 (bound flag),
@@ -32,6 +39,7 @@ n + 1 entries, so the nucleosome thinning of later builders can drop links with 
 """
 import time
 
+import numba as nb
 import numpy as np
 import pandas as pd
 from scipy.ndimage import gaussian_filter1d
@@ -108,7 +116,73 @@ def h1_flags(ctx, chain, bp, seed, lib_id="HHO1"):
     return flag, info
 
 
-def place_arms(ctx, li_nuc, glo, ghi, OC, OR, chain, bb, nuc_bp, seed, log=print):
+@nb.njit(cache=True)
+def _sphere_clearance(fcl, flo, fh, C, R, reach):
+    """fcl = min(fcl, |x - c| - r) on the grid cells within r + reach of each sphere (cell centres flo + (i + 0.5) fh)"""
+    nx, ny, nz = fcl.shape
+    for s in range(C.shape[0]):
+        rr = R[s] + reach
+        i0 = max(int((C[s, 0] - rr - flo[0]) / fh), 0); i1 = min(int((C[s, 0] + rr - flo[0]) / fh) + 1, nx - 1)
+        j0 = max(int((C[s, 1] - rr - flo[1]) / fh), 0); j1 = min(int((C[s, 1] + rr - flo[1]) / fh) + 1, ny - 1)
+        k0 = max(int((C[s, 2] - rr - flo[2]) / fh), 0); k1 = min(int((C[s, 2] + rr - flo[2]) / fh) + 1, nz - 1)
+        for i in range(i0, i1 + 1):
+            x = flo[0] + (i + 0.5) * fh - C[s, 0]
+            for j in range(j0, j1 + 1):
+                y = flo[1] + (j + 0.5) * fh - C[s, 1]
+                for k in range(k0, k1 + 1):
+                    z = flo[2] + (k + 0.5) * fh - C[s, 2]
+                    d = np.sqrt(x * x + y * y + z * z) - R[s]
+                    if d < fcl[i, j, k]:
+                        fcl[i, j, k] = d
+
+
+def field_with_spheres(field, OC, OR, reach=3 * FH):
+    """the relaxation field: clearance also = distance to the nearest obstacle sphere surface (within reach)"""
+    flo, fh, fok, fcl = field
+    cl = np.array(fcl, np.float32, copy=True)
+    if len(OC):
+        _sphere_clearance(cl, np.asarray(flo, np.float64), float(fh), np.ascontiguousarray(OC, np.float64),
+                          np.ascontiguousarray(OR, np.float64), float(reach))
+    return (flo, fh, fok, cl)
+
+
+def combined_chain(parts):
+    """one chain of all segments (res dicts in order) with a non-physical link (level 3, no beads) between segments"""
+    keys_n = ("pos", "Rm", "quat", "u0"); keys_b = ("beads", "beads_t", "beads_u", "beads_sb")
+    out = {k: np.concatenate([np.asarray(r[k]) for r in parts]) for k in keys_n + keys_b}
+    lev, uo, ui, lbp, boff, fixed = [], [], [], [], [], []
+    nb0 = 0
+    for c, r in enumerate(parts):
+        m = len(r["pos"]); B = len(r["beads"])
+        bo = np.asarray(r["boff"], np.int64)[:m - 1] + nb0
+        boff.append(np.r_[bo, nb0 + B]); nb0 += B
+        f = np.zeros(m, bool); f[0] = f[-1] = True; fixed.append(f)
+        last = c == len(parts) - 1
+        lev.append(np.r_[np.asarray(r["level"])[:m - 1], [] if last else [3]])
+        uo.append(np.r_[np.asarray(r["unwrap_out"])[:m - 1], [] if last else [0]])
+        ui.append(np.r_[np.asarray(r["unwrap_in"])[:m - 1], [] if last else [0]])
+        lbp.append(np.r_[np.asarray(r["linker_bp"])[:m - 1], [] if last else [0]])
+    out.update(level=np.concatenate(lev).astype(np.asarray(parts[0]["level"]).dtype),
+               unwrap_out=np.concatenate(uo).astype(np.int64), unwrap_in=np.concatenate(ui).astype(np.int64),
+               linker_bp=np.concatenate(lbp).astype(np.int64), boff=np.concatenate(boff).astype(np.int64))
+    return out, np.concatenate(fixed)
+
+
+def split_chain(rel, parts):
+    """the relaxed combined chain back into per-segment res dicts (poses, frames and beads replaced)"""
+    outs = []; n0 = 0; b0 = 0
+    for r in parts:
+        m = len(r["pos"]); B = len(r["beads"])
+        o = dict(r)
+        for k in ("pos", "Rm", "quat"):
+            o[k] = np.asarray(rel[k])[n0:n0 + m]
+        for k in ("beads", "beads_t", "beads_u"):
+            o[k] = np.asarray(rel[k])[b0:b0 + B]
+        outs.append(o); n0 += m; b0 += B
+    return outs
+
+
+def place_arms(ctx, li_nuc, glo, ghi, OC, OR, chain, bb, nuc_bp, seed, log=print, relax=None):
     c3 = ctx.mod("cell3d"); wc3d = ctx.mod("wc3d")
     lid = str(ctx.lp["ids"][li_nuc])
     z = np.load(f"{wc3d.LIB}/{lid}.npz")
@@ -125,6 +199,19 @@ def place_arms(ctx, li_nuc, glo, ghi, OC, OR, chain, bb, nuc_bp, seed, log=print
     link_pts = [np.zeros((0, 3), np.float32)] * n
     done = np.zeros(n, bool); beads_all = []; nlev = np.zeros(4, np.int64); stats = []
     guide_all = np.zeros((n, 3))
+    parts = []
+
+    def _store(res, idx):
+        m = len(idx)
+        pos[idx] = res["pos"]; quat[idx] = res["quat"]; nrm[idx] = np.einsum("nij,j->ni", res["Rm"], geom["nrm"]); Rall[idx] = res["Rm"]
+        lev = res["level"]; level[idx[:-1]] = lev
+        brk[idx[0]] = 1; brk[idx[1:]] = (lev >= 3).astype(np.int8)
+        ep = D.exit_points(res["pos"], res["Rm"], geom, res["unwrap_out"])
+        B = res["beads"]; bo = np.r_[res["boff"], len(B)]
+        for k in range(m - 1):
+            if lev[k] < 3 and bo[k + 1] > bo[k]:
+                link_pts[idx[k]] = np.vstack([ep[k:k + 1], B[bo[k]:bo[k + 1]]]).astype(np.float32)
+
     for c in np.unique(chain):
         idx = np.flatnonzero(chain == c)
         if len(idx) == 0:
@@ -143,23 +230,38 @@ def place_arms(ctx, li_nuc, glo, ghi, OC, OR, chain, bb, nuc_bp, seed, log=print
         ks = np.all((OC > lo - 20) & (OC < hi + 20), 1)
         res = D.run(seed + int(c), lbp, guide, field, pos[sel], Rall[sel], params, geom, u0=u0,
                     obstacle_beads=ob, obstacle_spheres=(OC[ks], OR[ks]), box=(lo, hi))
-        out, diag = RX.relax(dict(res, linker_bp=lbp), geom, guide, pos[sel], nrm[sel], field, None, seed + int(c), ob)
-        res = out
+        if relax is None:
+            out, diag = RX.relax(dict(res, linker_bp=lbp), geom, guide, pos[sel], nrm[sel], field, None, seed + int(c), ob)
+            res = out
+        else:
+            res = dict(res, linker_bp=lbp); diag = dict(impl="batched after all segments")
         m = len(idx)
         if res["counters"]["links_done"] < m - 1:
             raise RuntimeError(f"segment {c}: grower stopped after {res['counters']['links_done']} of {m - 1} links")
-        pos[idx] = res["pos"]; quat[idx] = res["quat"]; nrm[idx] = np.einsum("nij,j->ni", res["Rm"], geom["nrm"]); Rall[idx] = res["Rm"]
-        lev = res["level"]; level[idx[:-1]] = lev
-        brk[idx[0]] = 1; brk[idx[1:]] = (lev >= 3).astype(np.int8)
-        ep = D.exit_points(res["pos"], res["Rm"], geom, res["unwrap_out"])
-        B = res["beads"]; bo = np.r_[res["boff"], len(B)]
-        for k in range(m - 1):
-            if lev[k] < 3 and bo[k + 1] > bo[k]:
-                link_pts[idx[k]] = np.vstack([ep[k:k + 1], B[bo[k]:bo[k + 1]]]).astype(np.float32)
-        beads_all.append(B.astype(np.float32)); done[idx] = True
+        _store(res, idx)
+        beads_all.append(res["beads"].astype(np.float32)); done[idx] = True
+        lev = res["level"]
         nlev += np.bincount(lev, minlength=4)
+        parts.append((idx, res, guide))
         stats.append(dict(segment=int(c), n=int(m), levels=np.bincount(lev, minlength=4).tolist(), relax=diag["impl"],
                           obstacles=int(len(sel)), backtracks=res["counters"]["backtracks"]))
+    if relax is not None and parts:          # all arms in one relaxation call (one chain with breaks)
+        t1 = time.time()
+        comb, fixed = combined_chain([r for _, r, _ in parts])
+        guide_c = np.concatenate([g for _, _, g in parts])
+        fobs = field_with_spheres(field, OC, OR)
+        outs, gd = RX.relax_batch([dict(res=comb, guide=guide_c, obs_pos=np.zeros((0, 3)), obs_nrm=np.zeros((0, 3)), field=fobs,
+                                        seed=seed + 500, obs_beads=None, fixed=fixed)], geom, dict(relax))
+        rel, rd = outs[0]
+        for (idx, _, _), r in zip(parts, split_chain(rel, [r for _, r, _ in parts])):
+            _store(r, idx)
+        rinfo = {k: rd.get(k) for k in ("impl", "overlaps_before", "overlaps_after", "max_nuc_displacement_nm", "E_attr", "E_elastic", "sweeps", "eps")}
+        rinfo.update(runtime_gpu_s=gd.get("runtime_s"), build_s=gd.get("build_s"), wall_s=round(time.time() - t1, 1), segments=len(parts),
+                     fixed=int(fixed.sum()))
+        log(f"chromatin relaxation (one batched call, {len(parts)} segments, {len(comb['pos'])} nucleosomes): {rinfo}")
+        stats.append(dict(relax=rinfo))
+        for s_ in stats:
+            if "segment" in s_: s_["relax"] = rinfo["impl"]
     cnt = np.array([len(p) for p in link_pts], np.int64)
     off = np.r_[0, np.cumsum(cnt)]
     pts = np.concatenate(link_pts).astype(np.float32) if off[-1] else np.zeros((0, 3), np.float32)

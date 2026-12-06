@@ -5,6 +5,8 @@ engine/work is copied, engine/lib / pdb / root and the geometry / inventory fold
 there when the models and caches exist).
 
     python scripts/dev/yeast_dna_chromatin_check.py <source build> <scratch dir> [last builder name]
+    env WHOLECELL_DEV_RELAX='<json>' (2026-12-07): params.relax of the chromatin builder (batched relaxation of all arms,
+    e.g. {"impl": "wholecell.chromatin.relax_gpu", "python": ".../conda_envs/yeast_x5/bin/python"})
 
 Writes <scratch>/preplaced/serial/{preplaced.npz, layers/, serial_manifest.json, dna_chromatin.json}."""
 import json
@@ -34,6 +36,10 @@ sc["context_params"]["engine"]["code"] = os.path.join(REPO, "plugins", "yeast", 
 stop = sys.argv[3] if len(sys.argv) > 3 else "linker_histone"
 names = [b["name"] for b in sc["builders"]]
 bl = sc["builders"][:names.index("chromatin_sites") + 1] + [dict(name="linker_histone", builder="yeast.linker_histone", params=dict(seed=61, lib_id="HHO1"))]
+if os.environ.get("WHOLECELL_DEV_RELAX"):
+    for b in bl:
+        if b.get("builder") == "yeast.rabl_chromatin":
+            b["params"] = dict(b.get("params") or {}, relax=json.loads(os.environ["WHOLECELL_DEV_RELAX"]))
 if stop != "linker_histone":
     bl = bl[:[b["name"] for b in bl].index(stop) + 1]
 from wholecell import registry  # noqa: E402

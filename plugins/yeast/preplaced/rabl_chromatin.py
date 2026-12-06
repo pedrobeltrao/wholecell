@@ -6,6 +6,8 @@
 # Changed (next build, 2026-12-06): the nucleosomes are placed by the DNA-constrained grower (dna_chromatin.place_arms,
 # wholecell.chromatin.dnachain) along the fibre-walk backbone (pack3d.fiber_walks PORT PATCH 10), replacing the walk's
 # random positions and quaternions; adds pre nucdna_pts / nucdna_off (linker DNA), nuc_link_level, nuc_bp_placed.
+# Changed (next build, 2026-12-07): params.relax (optional) = the relaxation of all arms in one batched call
+# (dna_chromatin.place_arms; e.g. {impl: wholecell.chromatin.relax_gpu, python: "{yeast_python}"}); absent = as before.
 """Rabl chromatin (serial pre-placed builder `yeast.rabl_chromatin`).
 
 Chromosome arms as nucleosome fibres from the kinetochores (centromeres at the SPB) to telomere foci at the nuclear
@@ -73,7 +75,8 @@ def build(ctx, params):
         assert len(extra["nuc_bp"]) == len(pos) and np.all(np.diff(chain) >= 0)
         if wc3d.FIBER:                                  # DNA-constrained placement along the walk's backbone
             from . import dna_chromatin
-            dn, st = dna_chromatin.place_arms(ctx, li_nuc, glo, ghi, OC, OR, chain, bb, extra["nuc_bp"], seed, log=log)
+            dn, st = dna_chromatin.place_arms(ctx, li_nuc, glo, ghi, OC, OR, chain, bb, extra["nuc_bp"], seed, log=log,
+                                               relax=params.get("relax"))
             pos, qu, brk = dn.pop("nuc_pos"), dn.pop("nuc_q"), dn.pop("nuc_brk")
             extra.update(dn)
             ctx.state["dna_chromatin"] = st
