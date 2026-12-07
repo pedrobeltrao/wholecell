@@ -1,0 +1,9 @@
+# new in wholecell (next build, 2026-12-07): SMALL TEST BUILD of the Golgi switch (geometry em_cell1_v9g,
+# fragments/next_golgi_jurkat.yaml) on top of the chromatin wiring test (jurkat_next_chromatin_test.yaml: unrelaxed
+# chromatin v9 stand-ins, md5 null). Pack restricted to 6 tiles: the two tiles with the most new Golgi (4218: Golgi
+# lumen 0.042 + intercisternal 0.066 um3 of 0.125, no Golgi in em_cell1_v8r, ER trimmed; 4221: Golgi in both packages)
+# + the 4 tiles of the chromatin test build (cytosol 1431, ER 2394, PM 6177, nucleoplasm 7013; far from the Golgi), so
+# the far tiles compare directly with 20261207-f606df6-s20261115-chromtest. Numbers are not a build.
+extends: jurkat_next_chromatin_test.yaml
+pack:
+  subset: {tiles: [4218, 4221, 1431, 2394, 6177, 7013]}
