@@ -53,6 +53,7 @@ ER_CLR = 20.0              # nm, ER removed within this distance of the stack en
 ENDO_FRAC = 0.5            # endosome objects with more of their volume inside the envelope are removed whole
 ER_FRAG_MIN_UM3 = 0.002    # um3, cut-off ER pieces smaller than this are dropped (= a 50 nm tubule ~1 um long;
                            # 490 nodes of 16 nm)
+SLAB = 64                  # x-planes of the Golgi grid per evaluation slab (memory)
 MARGIN = 1024.0            # nm, edit box = Golgi source grid + MARGIN (whole endosome / ER pieces inside)
 ENV_SLOT = 7
 GIC_RULE = {"if": [{"field": "golgi_env", "lt": 0}], "label": "golgi_intercisternal"}
@@ -192,7 +193,7 @@ def integrate(cell, src_dir, log=print):
     H = float(hm[3]); B = int(hm[7]); BAND = float(hm[8]); lo = hm[:3].copy()
     n = (np.array(hm[4:7], int) * B) + 1
     mid = dense_box(hm, im, dm, (0, 0, 0), tuple(n)); env = dense_box(he, ie, de, (0, 0, 0), tuple(n))
-    env = np.minimum(env, mid)
+    np.minimum(env, mid, out=env)
     rep = dict(source=os.path.abspath(src_dir), source_format=S["format"], grid=dict(lo_model_nm=lo.tolist(), h_nm=H, nodes=n.tolist()),
                rules=dict(CLR_nm=CLR, PM_CLR_nm=PM_CLR, ER_CLR_nm=ER_CLR, ENDO_FRAC=ENDO_FRAC, ER_FRAG_MIN_UM3=ER_FRAG_MIN_UM3,
                           margin_nm=MARGIN))
@@ -205,31 +206,31 @@ def integrate(cell, src_dir, log=print):
     sat = np.array([float(man["fields"]["ne_mid"]["clamp_out_nm"]) - 0.5 * float(man["engine"]["params"]["PERI_W"]),
                     float(man["fields"]["mito"]["clamp_out_nm"])]) - 1e-3
     sat_pm = float(man["fields"]["cell"]["clamp_in_nm"]) - 1e-3
-    # 1. the Golgi yields to nucleus / NE, mitochondria, PM cortex (+ exterior)
-    sel = np.nonzero((env < BAND).ravel())[0]
-    qh = np.empty(len(sel), np.float32); lab = np.empty(len(sel), np.int16); cls = np.empty(len(sel), np.int8)
-    for a in range(0, len(sel), 4_000_000):
-        P = np.stack(np.unravel_index(sel[a:a + 4_000_000], n), -1) * H + lo
-        L = cell.labels(P); Sm = cell.mems(P)
-        Sx = Sm[:, [M["NE"], M["MITO_OM"]]]
-        d = np.abs(Sx) - mh[[M["NE"], M["MITO_OM"]]]
-        d[Sx >= sat] = np.inf
-        dmin = d.min(1)
-        inside = np.isin(L, hard_codes)
-        qo = np.where(inside, -(dmin + CLR), dmin - CLR)
-        qp = np.where(Sm[:, M["PM"]] >= sat_pm, np.inf, Sm[:, M["PM"]] - PM_CLR)
-        qh[a:a + len(P)] = np.minimum(qo, qp); lab[a:a + len(P)] = L
-        cls[a:a + len(P)] = np.where(qp < qo, 2, np.argmin(d, 1))          # 0 NE / nucleus, 1 mito, 2 PM cortex
-    mf = mid.ravel(); ef = env.ravel()
-    ml0 = mf[sel] < 0; me0 = ef[sel] < 0
-    carve = {}
-    for c_, nm_ in ((0, "NE_nucleus"), (1, "mito"), (2, "PM_cortex")):
-        carve[f"lumen_by_{nm_}_um3"] = float((ml0 & (qh < 0) & (cls == c_)).sum() * v8)
-        carve[f"envelope_by_{nm_}_um3"] = float((me0 & (qh < 0) & (cls == c_)).sum() * v8)
-    for code in np.unique(lab[ml0]):
-        carve[f"uncut_lumen_in_{cell.code_to_name[int(code)]}_um3"] = float((ml0 & (lab == code)).sum() * v8)
-    mf[sel] = np.minimum(np.maximum(mf[sel], -qh), BAND); ef[sel] = np.minimum(np.maximum(ef[sel], -qh), BAND)
-    del qh, cls, lab
+    # 1. the Golgi yields to nucleus / NE, mitochondria, PM cortex (+ exterior); slabs of SLAB x-planes (memory)
+    carve = {f"{w}_by_{nm_}_um3": 0.0 for w in ("lumen", "envelope") for nm_ in ("NE_nucleus", "mito", "PM_cortex")}
+    for i0 in range(0, n[0], SLAB):
+        ms, es = mid[i0:i0 + SLAB], env[i0:i0 + SLAB]                       # views
+        jj = np.nonzero(es.ravel() < BAND)[0]
+        for a in range(0, len(jj), 4_000_000):
+            ii = jj[a:a + 4_000_000]
+            P = (np.stack(np.unravel_index(ii, es.shape), -1) + [i0, 0, 0]) * H + lo
+            L = cell.labels(P); Sm = cell.mems(P)
+            Sx = Sm[:, [M["NE"], M["MITO_OM"]]]
+            d = np.abs(Sx) - mh[[M["NE"], M["MITO_OM"]]]
+            d[Sx >= sat] = np.inf
+            dmin = d.min(1)
+            inside = np.isin(L, hard_codes)
+            qo = np.where(inside, -(dmin + CLR), dmin - CLR)
+            qp = np.where(Sm[:, M["PM"]] >= sat_pm, np.inf, Sm[:, M["PM"]] - PM_CLR)
+            qh = np.minimum(qo, qp); cls = np.where(qp < qo, 2, np.argmin(d, 1))    # 0 NE / nucleus, 1 mito, 2 PM cortex
+            mv = ms.reshape(-1)[ii]; ev = es.reshape(-1)[ii]
+            for c_, nm_ in ((0, "NE_nucleus"), (1, "mito"), (2, "PM_cortex")):
+                carve[f"lumen_by_{nm_}_um3"] += float(((mv < 0) & (qh < 0) & (cls == c_)).sum() * v8)
+                carve[f"envelope_by_{nm_}_um3"] += float(((ev < 0) & (qh < 0) & (cls == c_)).sum() * v8)
+            for code in np.unique(L[mv < 0]):
+                k_ = f"uncut_lumen_in_{cell.code_to_name[int(code)]}_um3"
+                carve[k_] = carve.get(k_, 0.0) + float(((mv < 0) & (L == code)).sum() * v8)
+            ms.reshape(-1)[ii] = np.minimum(np.maximum(mv, -qh), BAND); es.reshape(-1)[ii] = np.minimum(np.maximum(ev, -qh), BAND)
     log(f"golgi yields to nucleus / mito / PM cortex: {carve} ({time.time() - t0:.0f} s)")
     # edit box on the er / endo lattice (16 nm nodes nesting the Golgi grid)
     fE = man["fields"]["er"]; fN = man["fields"]["endo"]
@@ -243,9 +244,12 @@ def integrate(cell, src_dir, log=print):
     g0 = np.round((lo - O) / h).astype(int) - b0                            # Golgi grid even nodes in the box
     ng = (n - 1) // s + 1
 
-    def env16():
+    def env16():                                           # envelope on the box nodes (the Golgi grid may overhang the box)
         e = np.full(shp, BAND, np.float32)
-        e[g0[0]:g0[0] + ng[0], g0[1]:g0[1] + ng[1], g0[2]:g0[2] + ng[2]] = ef.reshape(n)[::s, ::s, ::s]
+        a0 = np.maximum(g0, 0); a1 = np.minimum(g0 + ng, np.array(shp))
+        if np.all(a1 > a0):
+            src = env[::s, ::s, ::s]
+            e[a0[0]:a1[0], a0[1]:a1[1], a0[2]:a1[2]] = src[a0[0] - g0[0]:a1[0] - g0[0], a0[1] - g0[1]:a1[1] - g0[1], a0[2] - g0[2]:a1[2] - g0[2]]
         return e
     ER = cellgeom.read_field_npz(os.path.join(cell.package_dir, fE["file"]))
     EN = cellgeom.read_field_npz(os.path.join(cell.package_dir, fN["file"]))
@@ -273,17 +277,21 @@ def integrate(cell, src_dir, log=print):
     del lab_e
     # 3. the Golgi yields to the kept endosomes (CLR)
     me = mh[M["ENDO"]]
-    lum1 = int((mf[sel] < 0).sum()); env1 = int((ef[sel] < 0).sum())
-    for a in range(0, len(sel), 4_000_000):
-        ii = sel[a:a + 4_000_000]
-        P = np.stack(np.unravel_index(ii, n), -1)                           # Golgi nodes -> box node coordinates
-        X = (P * H + lo - (O + b0 * h)) / h
-        e = ndi.map_coordinates(en1, X.T, order=1, mode="nearest").astype(np.float32)
-        d = np.abs(e) - me
-        qe = np.where(e < 0, -(d + CLR), np.where(e >= float(EN[0][9]) - 1e-3, np.inf, d - CLR))
-        mf[ii] = np.minimum(np.maximum(mf[ii], -qe), BAND); ef[ii] = np.minimum(np.maximum(ef[ii], -qe), BAND)
-    carve["lumen_by_kept_endosomes_um3"] = float((lum1 - int((mf[sel] < 0).sum())) * v8)
-    carve["envelope_by_kept_endosomes_um3"] = float((env1 - int((ef[sel] < 0).sum())) * v8)
+    lum1 = int((mid < 0).sum()); env1 = int((env < 0).sum())
+    for i0 in range(0, n[0], SLAB):
+        ms, es = mid[i0:i0 + SLAB], env[i0:i0 + SLAB]
+        jj = np.nonzero(es.ravel() < BAND)[0]
+        for a in range(0, len(jj), 4_000_000):
+            ii = jj[a:a + 4_000_000]
+            P = np.stack(np.unravel_index(ii, es.shape), -1) + [i0, 0, 0]      # Golgi nodes -> box node coordinates
+            X = (P * H + lo - (O + b0 * h)) / h
+            e = ndi.map_coordinates(en1, X.T, order=1, mode="nearest").astype(np.float32)
+            d = np.abs(e) - me
+            qe = np.where(e < 0, -(d + CLR), np.where(e >= float(EN[0][9]) - 1e-3, np.inf, d - CLR))
+            ms.reshape(-1)[ii] = np.minimum(np.maximum(ms.reshape(-1)[ii], -qe), BAND)
+            es.reshape(-1)[ii] = np.minimum(np.maximum(es.reshape(-1)[ii], -qe), BAND)
+    carve["lumen_by_kept_endosomes_um3"] = float((lum1 - int((mid < 0).sum())) * v8)
+    carve["envelope_by_kept_endosomes_um3"] = float((env1 - int((env < 0).sum())) * v8)
     # 4. the ER yields to the envelope + ER_CLR; cut-off pieces < ER_FRAG_MIN_UM3 dropped
     E16 = env16()
     res = E16 < BAND
@@ -306,14 +314,15 @@ def integrate(cell, src_dir, log=print):
         f"({rep['er']['fragments_dropped_um3']:.4f} um3) ({time.time() - t0:.0f} s)")
     del l0, l1
     # measures (box: before / after; 16 nm nodes for er / endo, 8 nm for the Golgi)
-    mid = mf.reshape(n); env = ef.reshape(n)
     rep["er"].update(vol_before_um3=float((er0 < 0).sum() * vb), vol_after_um3=float((er2 < 0).sum() * vb),
                      area_before_um2=mc_area_um2(er0, h), area_after_um2=mc_area_um2(er2, h))
     rep["endosomes"].update(vol_before_um3=float((en0 < 0).sum() * vb), vol_after_um3=float((en1 < 0).sum() * vb),
                             area_before_um2=mc_area_um2(en0, h), area_after_um2=mc_area_um2(en1, h))
     lum = float((mid < 0).sum() * v8); envv = float((env < 0).sum() * v8)
     area = mc_area_um2(mid, H)
-    lab_l, ncomp = ndi.label(mid < 0, np.ones((3, 3, 3)))
+    nzb = [np.nonzero((mid < 0).any(axis=ax))[0] for ax in ((1, 2), (0, 2), (0, 1))]
+    crop = tuple(slice(int(x.min()), int(x.max()) + 1) for x in nzb)          # lumen bounding box (memory)
+    lab_l, ncomp = ndi.label(mid[crop] < 0, np.ones((3, 3, 3)))
     psz = np.sort(np.bincount(lab_l.ravel())[1:])[::-1] * v8; del lab_l
     rep["golgi"] = dict(lumen_um3=lum, envelope_um3=envv, intercisternal_um3=envv - lum, membrane_area_um2_mc8nm=area,
                         lumen_pieces=int(ncomp), largest_lumen_pieces_um3=[round(float(x), 4) for x in psz[:5]], carve=carve)
