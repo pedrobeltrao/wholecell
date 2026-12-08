@@ -14,7 +14,8 @@ What is ignored, and why (every rule is listed here, nothing else is normalised)
   - wall-clock fields: JSON keys in TIME_KEYS, TSV columns in TIME_COLUMNS, the last column of pack/pack_log.tsv
     (whose rows are also sorted: they are written in worker completion order);
   - YCT2 tiles (docs/reference/tile_format_v2.md): header word 15 = build_tag (bytes 60-63 of each tile), and in
-    tiles/index.json the build_tag and the per-tile offset / gzip size / crc32 that follow from it;
+    tiles/index.json the build_tag and the per-tile offset / gzip size / crc32 that follow from it, and for the same
+    reason export/web/encode_check.json max_shard_mb (largest gzipped shard, rounded to 0.001 MB);
   - renamed stages (A0c, "prepass" -> "preplaced"): a build made before a rename is compared with a newer one through
     the alias map wholecell.build.LEGACY_NAMES. File paths are matched in the old names (preplaced/... = prepass/...,
     pack/preplaced_pos.npy = pack/prepass_pos.npy, ...), and in text content (JSON, TSV, string arrays) each new name
@@ -53,7 +54,8 @@ ALIAS_TEXT = sorted(LEGACY_NAMES.items(), key=lambda kv: len(kv[0]), reverse=Tru
 
 SKIP_DIRS = {"logs", "_code", ".snakemake", "_smk"}
 SKIP_FILES = {"snakemake.log", "launch.log", "BUILD_STAMP.json", "MANIFEST.tsv", "MANIFEST.sha256"}
-TIME_KEYS = {"seconds", "finished", "started", "wall_s", "elapsed_s", "stamp_sha256", "created", "build_tag"}
+TIME_KEYS = {"seconds", "finished", "started", "wall_s", "elapsed_s", "stamp_sha256", "created", "build_tag",
+             "max_shard_mb"}
 TIME_COLUMNS = {"s", "seconds", "wall_s", "elapsed_s"}
 YCT2_TAG_BYTES = slice(60, 64)          # header word 15 (u32 little endian) = first 4 bytes of sha256(build_id)
 INDEX_VOLATILE_COLS = (4, 5, 12)        # tiles rows: off, gz_bytes, crc32

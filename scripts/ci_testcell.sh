@@ -50,7 +50,8 @@ main() {
   }
   wait_build() {  # build dir -> seconds from start to end of snakemake
     local pid; pid=$(sed -n 's/^pid: //p' "$1/launch.log")
-    while [ -e "/proc/$pid" ]; do sleep 10; done
+    # a finished snakemake can stay a zombie when PID 1 does not reap (containers): treat state Z as exited
+    while [ -e "/proc/$pid" ] && ! grep -qs "^State:[[:space:]]*Z" "/proc/$pid/status"; do sleep 10; done
     echo $(( $(date -r "$1/snakemake.log" +%s) - T0 ))
   }
   # CI_SEQUENTIAL=1: the 4-worker build starts after the 8-worker one (8 cores at a time instead of 12, for busy nodes)
