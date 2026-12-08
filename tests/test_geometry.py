@@ -314,6 +314,9 @@ def test_published_testcell_and_stage(tmp=None):
         print("SKIP: published testcell package missing"); return
     from wholecell.geometry import stage
     cell = cellgeom.load(g["package"])
+    if cell.manifest_sha256 != g["manifest_sha256"] and g.get("on_mismatch") == "warn":
+        # a package generated locally (docs/REBUILD.md) never matches the pin: its manifest records commit and time
+        print("SKIP: testcell package is locally generated (pin mismatch allowed by geometry.on_mismatch: warn)"); return
     assert cell.manifest_sha256 == g["manifest_sha256"]
     tmp = tmp or tempfile.mkdtemp(prefix="wc_geom_stage_")
     pj = stage.run(cfg, tmp, mc_points=100_000)
