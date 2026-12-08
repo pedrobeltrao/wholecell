@@ -221,8 +221,8 @@ def run_core_steps(ctx, steps):
 
 
 # ------------------------------------------------------------------ C1 localisation vs independent references
-C1_SETS = {"opencell": "OpenCell (clean hold-out)", "hpa_consensus_all": "HPA consensus (all genes)",
-           "hpa_jurkat": "HPA JURKAT per-line", "hpa_jurkat_holdout_half": "HPA JURKAT held-out half (clean)"}
+C1_SETS = {"opencell": "OpenCell (HEK293T)", "hpa_consensus_all": "HPA consensus (all genes)",
+           "hpa_jurkat": "HPA JURKAT per-line", "hpa_jurkat_holdout_half": "HPA JURKAT held-out half"}
 C1_REF = {("opencell", "agree"): 0.831, ("hpa_consensus_all", "agree"): 0.832}      # plan s4 table (v7, intended)
 C1_PLAN_YEAST = {("SWAT_native", "tophit"): 0.665, ("hyperLOPIT", "tophit"): 0.848}  # plan s4 table (X5, top-1)
 

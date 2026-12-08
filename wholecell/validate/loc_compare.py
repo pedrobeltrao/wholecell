@@ -214,7 +214,7 @@ def mapping_table(C, overwrite=False):
     rows.append(dict(source="HPA", term="Predicted to be secreted (extracellular column)", comp="", model_regions="", flag="ignored", weight=""))
     for t, c in C.OC_MAP.items():
         rows.append(dict(source="OpenCell", term=t, comp=c, model_regions=reg_of.get(c, ""),
-                         flag="no_nucleolus" if "nucleolus" in t else "", weight="grade 3: 1, grade 2: 0.6, grade 1: 0.3 (held out)"))
+                         flag="no_nucleolus" if "nucleolus" in t else "", weight="grade 3: 1, grade 2: 0.6, grade 1: 0.3 (validation reference)"))
     for rx, c, fl in C.UP_RULES:
         rows.append(dict(source="UniProt CC / GO-CC (regex on location head)", term=rx, comp=c, model_regions=reg_of.get(c, ""), flag=fl,
                          weight=f"UniProt: every statement main, x{C.W_UNIPROT}; GO-CC: support only, x{C.W_GO}"))
@@ -497,13 +497,11 @@ def holdout(C, overwrite=False):
             "opencell": "OpenCell (HEK293T endogenous tags), grades 3/2/1 = 1/0.6/0.3; best grade = main",
             "hpa_test_half": "HPA consensus (main 1 / additional 0.3, reliability-weighted) for the md5 test half of genes",
             "hpa_consensus_all": "HPA consensus for every gene with HPA data and reliability weight > 0 (not a hold-out)",
-            f"hpa_{cl}_holdout_half": f"CLEAN hold-out: HPA {CL} annotations for the frozen hold-out half (val list)",
+            f"hpa_{cl}_holdout_half": f"HPA {CL} annotations for the frozen hold-out half (val list; see leakage_notes)",
             f"hpa_{cl}_fit_half": f"HPA {CL} annotations for the frozen fit half (not a hold-out)"}
-    clean = set(C.lc.get("clean_sets", ["opencell", f"hpa_{cl}_holdout_half"]))
     for (name, mode), sub in R.groupby(["set", "mode"]):
         sub = sub.set_index("gene"); m = sub.mass_pg
-        d = out["sets"].setdefault(name, dict(description=desc.get(name, name), n_genes=int(len(sub)), mass_pg=round(float(m.sum()), 3),
-                                              clean=name in clean))
+        d = out["sets"].setdefault(name, dict(description=desc.get(name, name), n_genes=int(len(sub)), mass_pg=round(float(m.sum()), 3)))
         d[mode] = {k: _agg(sub, k, m) for k in ("agree", "agree_tvd", "tophit", "supported_mass", "main_present")}
     out["leakage_notes"] = list(C.lc.get("leakage_notes", []) or [])
     if C.HOLDOUT_EXCLUDE:
