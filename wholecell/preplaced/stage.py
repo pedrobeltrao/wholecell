@@ -215,15 +215,30 @@ def package_id(cfg, bdir):
 def check_depends_on_geometry(cfg, bdir):
     """`depends_on_geometry` of the frozen pre-placed modules (docs/reference/cell_config.md 3.4): a module whose files
     are used from a frozen input must declare the geometry package it was built on / checked against, and it must be
-    this build's package. Modules built in this build depend on its package by construction. -> (rows, mismatches)"""
+    this build's package. Modules built in this build depend on its package by construction. A frozen module declared
+    for the parent package is accepted when config geometry.carried_frozen_modules names it for that parent: {<parent
+    package id>: {modules: [names], reason: why the module's region is unchanged}} (em_cell1_v9g: only the Golgi
+    changed; the nuclear modules of em_cell1_v8r stay valid); the parent must be the package's generator.parent.
+    -> (rows, mismatches)"""
     pid = package_id(cfg, bdir)
+    carried = (cfg.get("geometry") or {}).get("carried_frozen_modules") or {}
+    if carried:
+        pkg = (cfg.get("geometry") or {}).get("package")
+        parent = (json.load(open(os.path.join(pkg, "manifest.json"))).get("generator") or {}).get("parent", {}).get("package_id")
+        if set(carried) - {parent}:
+            raise ValueError(f"config geometry.carried_frozen_modules: {sorted(set(carried) - {parent})} is not the parent "
+                             f"package ({parent}) of {pid}")
     rows, bad = [], []
     for m in _mods(cfg):
         built = (bool(m.get("builder")) and m.get("mode", "frozen") == "build") or m.get("mode") == "serial"   # serial: B4
         decl = m.get("depends_on_geometry")
         dep = pid if built else decl
         ok = dep == pid
-        rows.append(dict(name=m["name"], source="build" if built else "frozen", depends_on_geometry=dep, package_id=pid, ok=ok))
+        via = None
+        if not ok and not built and m["name"] in ((carried.get(decl) or {}).get("modules") or []):
+            ok, via = True, f"carried from {decl}: {carried[decl].get('reason', '')}"
+        rows.append(dict(name=m["name"], source="build" if built else "frozen", depends_on_geometry=dep, package_id=pid, ok=ok,
+                         **({"carried": via} if via else {})))
         if not ok:
             bad.append(f"{m['name']}: depends_on_geometry {decl!r} != package {pid!r}")
     return rows, bad
