@@ -26,9 +26,9 @@
  "rrna_kept_fraction": 0.75,
  "inputs": {
   "reference": "plugins/yeast/preplaced/data/ribosome_80S_reference.npz",
-  "cif_from": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/4V88-assembly1.cif.gz",
-  "cif_to": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/structures/pdb/assemblies/8yoo-assembly1.cif.gz",
-  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/library_v5/jurkat/library/packed/library"
+  "cif_from": "<data_root>/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/4V88-assembly1.cif.gz",
+  "cif_to": "<data_root>/data/structures/pdb/assemblies/8yoo-assembly1.cif.gz",
+  "library": "<data_root>/data/derived/next_build_2026-12-03/wiring_test/library_v5/jurkat/library/packed/library"
  },
  "file": "RIBO80S_reference.npz",
  "ref_structure": "8YOO",

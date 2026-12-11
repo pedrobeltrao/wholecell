@@ -1,3 +1,44 @@
+# Release notes: paper-build code v11chr / v10chr (2026-12-11)
+
+Branch `release/v11chr` = `main` 5523f7d + a merge of development commit **1d378e1**, the code of the two paper builds:
+
+| Cell | Build id | Cell config |
+|---|---|---|
+| Jurkat | `20261208-1d378e1-s20261115-v11chr` | `config/cells/jurkat_next.yaml` |
+| yeast | `20261206-f606df6-s0-v10chr` | `config/cells/yeast_next.yaml` (commit f606df6 is an ancestor of 1d378e1) |
+
+The earlier paper builds (Jurkat v10, yeast v9; `config/paper_builds.yaml`) are superseded by these two.
+
+### Main changes since the previous release (`git log 5523f7d..1d378e1`)
+- **One assembly rule set for both cells** (assembly preset `unified_v1`, rule revision v8c). Complexes from Complex
+  Portal and the curated machine lists with a median copy rule; listed machines are always built; leftover subunits never
+  make a complex incomplete; PDB assemblies are chosen by most subunit mass covered, resolution as the tie-break, with a
+  SIFTS chain map for both cells.
+- **One structure builder for both cells** (library preset `unified_v1`, `wholecell/library/unified.py`). Full-length
+  AlphaFold DB models with cleaved peptides removed; disordered regions by a rolling pLDDT rule and represented as coarse
+  blobs; AlphaFold homo- and heterodimer models; PDB assemblies built as deposited, with unobserved residues as blobs;
+  the same membrane orientation rules in both cells; adaptive sphere trees. Libraries are written as packed files and
+  read through one reader by the pack, pre-placed, validation and export stages.
+- **Pre-placed structures derived from the library entries.** Ribosome channel and disome pose, Pol I / Pol II
+  elongation frames, nucleosome and NPC frames are carried onto the library entries from small reference files in
+  `plugins/*/preplaced/data/` (the `.json` next to each `.npz` is a provenance record only).
+- **Pack preset `unified_v1`**: step-budget squeeze with a mass guard; float species copies; crowding counts blob volume.
+- **Chromatin v9**: one DNA-constrained nucleosome placement for both cells (`wholecell/chromatin`); yeast chromosome
+  arms grown by it with the linker histone Hho1 on bound nucleosomes; linker DNA exported and packed; optional GPU
+  relaxation of the chain.
+- **Jurkat Golgi**: geometry `em_cell1_v9g` = the cell 1 geometry with a Golgi placed from an EM-segmented cell
+  (`toolkits/em/jgolgi_place.py`); ER and endosomes trimmed around it.
+- **Yeast**: ATP synthase dimers, actin patches, homo-oligomer totals.
+- Pack index built in row chunks (identical result, lower memory); a Slurm script for a full build in one job
+  (`scripts/slurm/next_build.sbatch`).
+
+### Release edits (no change of build behaviour)
+Absolute paths of the development machine that came in with the merge were removed: the provenance `.json` records of
+the pre-placed reference files now show `<data_root>`, `<results_root>`, `<yeast_root>` and `<scratch>` instead of
+machine paths (no code reads them; the `.npz` files are unchanged); `tests/test_preplaced_libframe.py` and the
+`scripts/dev/` checks read the site file (`load_site` / `scripts/dev/_devsite.py`), `make_dnachain_fixture.py` takes the
+workspace root as a required argument, and `scripts/slurm/next_build.sbatch` requires `WHOLECELL_SITE`.
+
 # Release notes: 0.1.0-staging (2026-11-23)
 
 This repository is a clean public-release copy of the development repository `wholecell` (private, full history).

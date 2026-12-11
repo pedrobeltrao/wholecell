@@ -14,11 +14,12 @@ import numpy as np
 import pandas as pd
 
 AV = 6.02214076e23
-W = "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell"
-BUILD = {"jurkat": f"{W}/data/derived/wholecell_builds/jurkat/20261125-37dcd16-s20261115-v10",
-         "yeast": f"{W}/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9"}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _devsite import VC as W, RESULTS, YEAST  # noqa: E402,F401  (release: site paths; W = site data_root)
+BUILD = {"jurkat": f"{RESULTS}/jurkat/20261125-37dcd16-s20261115-v10",
+         "yeast": f"{RESULTS}/yeast/20261123-329246b-s0-v9"}
 CP = {"jurkat": f"{W}/data/complexes/complex_portal/9606.tsv",
-      "yeast": "/cluster/project/beltrao/gmagnus/yeast_cell_model/yeast_cell_viewer/yeast_cell_dev_bundle/pipeline/data/complexportal_559292.tsv"}
+      "yeast": f"{YEAST}/yeast_cell_dev_bundle/pipeline/data/complexportal_559292.tsv"}
 
 
 def pgm(c, m):

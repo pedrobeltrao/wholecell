@@ -32,7 +32,7 @@
                  The packing tree (st_c, st_r) = core tree + blobs.
 
 Library entries are kept in memory as dicts and written PACKED (PackedLib: one npz of concatenated arrays + offsets and
-one TSV of per-entry scalars per library), never one file per protein (inode quota on /cluster/work).
+one TSV of per-entry scalars per library), never one file per protein (file-count quota of the work file system).
 
 Entry arrays: beads (n,3 float32 nm, explicit residues), kind (int8), chain (int16 chain index), resnum (int32 UniProt
 numbering), plddt (float32; PDB: -1), st_c / st_r (packing tree), blob_c / blob_r / blob_n / blob_chain / blob_a /

@@ -15,9 +15,10 @@ import sys
 import pandas as pd
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-W = "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell"
-V10 = f"{W}/data/derived/wholecell_builds/jurkat/20261125-37dcd16-s20261115-v10"
-V9 = f"{W}/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _devsite import VC as W, RESULTS, YEAST  # noqa: E402,F401  (release: site paths; W = site data_root)
+V10 = f"{RESULTS}/jurkat/20261125-37dcd16-s20261115-v10"
+V9 = f"{RESULTS}/yeast/20261123-329246b-s0-v9"
 
 
 def curated(path):

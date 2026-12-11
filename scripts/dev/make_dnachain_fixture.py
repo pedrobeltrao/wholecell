@@ -5,13 +5,15 @@
   tests/data/chromatin/round1_closed.npz     a 150-nucleosome chain grown by the ROUND-1 prototype
                                               (data/derived/chromatin_review_2026-12-05/prototype/dnachain.py, no u0) on
                                               the synthetic guide / field of the test: pos, beads, level
-usage: python scripts/dev/make_dnachain_fixture.py <workspace root>"""
+usage: python scripts/dev/make_dnachain_fixture.py <workspace root>   (the development workspace = site data_root)"""
 import os
 import sys
 
 import numpy as np
 
-W = sys.argv[1] if len(sys.argv) > 1 else "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell"
+if len(sys.argv) != 2:
+    sys.exit(__doc__)
+W = sys.argv[1]
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "tests"))
 sys.path.insert(0, os.path.join(W, "data/derived/chromatin_review_2026-12-05/prototype"))

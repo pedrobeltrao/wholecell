@@ -27,8 +27,10 @@ import requests
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-V9 = "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9"
-SIFTS = "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _devsite import VC as W, RESULTS  # noqa: E402,F401  (release: site paths; W = site data_root)
+V9 = f"{RESULTS}/yeast/20261123-329246b-s0-v9"
+SIFTS = f"{W}/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz"
 LOG = []
 
 

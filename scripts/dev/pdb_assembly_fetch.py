@@ -24,7 +24,9 @@ import yaml
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-V9 = "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _devsite import RESULTS  # noqa: E402  (release: site paths)
+V9 = f"{RESULTS}/yeast/20261123-329246b-s0-v9"
 
 
 def main(cell, out):

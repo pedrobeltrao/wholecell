@@ -14,7 +14,9 @@ import yaml
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-V10 = "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/wholecell_builds/jurkat/20261125-37dcd16-s20261115-v10"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _devsite import RESULTS  # noqa: E402  (release: site paths)
+V10 = f"{RESULTS}/jurkat/20261125-37dcd16-s20261115-v10"
 SKIP = {"assembly", "ingredients", "rules", "pack_table.tsv", "pack_table_order.json", "library_table.tsv", "species.tsv",
         "species_loc.tsv", "field_provenance.tsv", "changes_all.tsv", "version_changes.tsv", "compare_legacy.json"}
 

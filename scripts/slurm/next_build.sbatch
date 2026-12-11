@@ -16,8 +16,7 @@
 set -euo pipefail
 CELL=${1:?usage: sbatch ... next_build.sbatch <cell config> [tag]}
 TAG=${2:-}
-W=${W:-/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell}
-export WHOLECELL_SITE=${WHOLECELL_SITE:-$W/release/site_next.yaml}
+export WHOLECELL_SITE=${WHOLECELL_SITE:?set WHOLECELL_SITE=<site file> (sbatch --export=ALL,WHOLECELL_SITE=...)}
 export PYTHONHASHSEED=0 FOREGROUND=1
 REPO=${REPO:-${SLURM_SUBMIT_DIR:-$(pwd)}}       # submit from the repository root (sbatch runs a spooled copy of this file)
 CORES=${SLURM_CPUS_PER_TASK:-16}

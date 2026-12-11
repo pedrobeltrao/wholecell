@@ -25,9 +25,12 @@ sys.path.insert(0, REPO)
 
 import numpy as np  # noqa: E402
 
-W = "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell"
+from wholecell.config import load_site  # noqa: E402
+
+_SITE = load_site()                                # site data_root / results_root (config/site.yaml or WHOLECELL_SITE)
+W = str(_SITE.get("data_root") or "<data_root>")
 LIB5 = f"{W}/data/derived/next_build_2026-12-03/wiring_test/library_v5"
-V9 = f"{W}/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9/engine/lib"
+V9 = f"{_SITE.get('results_root') or '<results_root>'}/yeast/20261123-329246b-s0-v9/engine/lib"
 
 
 def _rot(seed):

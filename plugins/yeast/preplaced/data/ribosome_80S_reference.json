@@ -3,9 +3,9 @@
  "v9_frame_max_dev_nm": 4.7668254232746676e-07,
  "v9_push_nm": 4.75,
  "inputs": {
-  "v9_lib": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9/engine/lib",
-  "cif": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/4V88-assembly1.cif.gz",
-  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/library_v5/yeast/library/packed/library"
+  "v9_lib": "<results_root>/yeast/20261123-329246b-s0-v9/engine/lib",
+  "cif": "<data_root>/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/4V88-assembly1.cif.gz",
+  "library": "<data_root>/data/derived/next_build_2026-12-03/wiring_test/library_v5/yeast/library/packed/library"
  },
  "file": "ribosome_80S_reference.npz",
  "ref_structure": "4V88",

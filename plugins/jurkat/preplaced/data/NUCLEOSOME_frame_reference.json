@@ -50,8 +50,8 @@
  "ca_rms_nm": 0.109,
  "ca_pairs": 745,
  "inputs": {
-  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/r3_lib/pre_jurkat/library/packed/library",
-  "cif_entry": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/structures/pdb/assemblies/8guk-assembly1.cif.gz",
-  "cif_ref": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/structures/pdb/assemblies/1kx5-assembly1.cif.gz"
+  "library": "<data_root>/data/derived/next_build_2026-12-03/wiring_test/r3_lib/pre_jurkat/library/packed/library",
+  "cif_entry": "<data_root>/data/structures/pdb/assemblies/8guk-assembly1.cif.gz",
+  "cif_ref": "<data_root>/data/structures/pdb/assemblies/1kx5-assembly1.cif.gz"
  }
 }
