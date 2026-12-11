@@ -39,6 +39,7 @@ import numpy as np
 import numba as nb
 import pandas as pd
 
+from wholecell.library import access
 from wholecell.preplaced import kern
 from wholecell.registry import register
 
@@ -68,7 +69,7 @@ def rac_spheres(ctx, pos, qu, typ, lp, rac_id="ribosome_80S_RAC", ribo="ribosome
     if rac_id not in ids:
         return np.zeros((0, 3)), np.zeros(0)
     k = np.asarray(typ) == ids.index(rac_id)
-    z = np.load(ctx.lib_path(rac_id)); n0 = len(np.load(ctx.lib_path(ribo))["beads"])
+    z = access.load(ctx.lib_path(rac_id)); n0 = len(access.load(ctx.lib_path(ribo))["beads"])
     rc, rr = sphere_tree(z["beads"][n0:].astype(np.float64), per=30)
     q = np.asarray(qu, np.float64)[k]
     Rm = Rotation.from_quat(np.c_[q[:, 1:], q[:, :1]]).as_matrix()
@@ -272,8 +273,9 @@ def channel(ctx, ribo):
     """mRNA channel path of the ribosome (library frame, 5'->3'): ctx.state['channel'] or the library-side cache"""
     ch = ctx.state.get("channel")
     if ch is None:
-        p = os.path.join(os.path.dirname(ctx.lib_path(ribo)), f"{ribo}_mrna_channel.npy")
-        if not os.path.exists(p):
+        r = ctx.lib_path(ribo)                              # a packed library has no library-side files
+        p = None if access.is_packed(r) else os.path.join(os.path.dirname(r), f"{ribo}_mrna_channel.npy")
+        if p is None or not os.path.exists(p):
             raise FileNotFoundError(f"mrna_threads: no ctx.state['channel'] and no channel file {p}")
         ch = np.load(p)
     return np.asarray(ch).astype(np.float64)
@@ -296,7 +298,7 @@ def build(ctx, params):
                 npc_t = np.full(len(pre["npc_pos"]), pre["li_npc"], np.int32)
                 parts.append(ctx.emit(npc_t, pre["npc_pos"], pre["npc_q"]))
         elif name == "@ribosomes":
-            zr = np.load(ctx.lib_path(ribo))["beads"].astype(np.float64)
+            zr = access.load(ctx.lib_path(ribo))["beads"].astype(np.float64)
             rc, rr = sphere_tree(zr, per=int(params.get("ribosome_tree_per", 100)))   # Jurkat: coarser (memory)
             Rm = Rotation.from_quat(np.c_[poly["poly_q"][:, 1:], poly["poly_q"][:, :1]].astype(np.float64)).as_matrix()
             RC = (np.einsum("nij,sj->nsi", Rm, rc) + poly["poly_pos"][:, None, :]).reshape(-1, 3)

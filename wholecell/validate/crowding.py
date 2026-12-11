@@ -9,7 +9,8 @@
 For sample boxes (BOX nm cubes at tile centres that lie fully inside one region):
   1. occupancy at residue level on a VOX nm grid: every placed instance (random-packed tiles, pre-pass polymers, mRNA
      beads) is expanded to its residue/nucleotide beads (library beads rotated by the instance quaternion, w-x-y-z);
-     a voxel is occupied if within R_BEAD of a bead. R_BEAD is calibrated so that the bead union of a library sample
+     a voxel is occupied if within R_BEAD of a bead (unified libraries: disorder blobs are filled with lattice points to
+     r_blob - R_BEAD, so their volume counts too; 2026-12-04). R_BEAD is calibrated so that the bead union of a library sample
      has the protein's volume (1.21 nm3/kDa), i.e. the occupied fraction phi is a macromolecular volume fraction.
   2. probe-accessible volume fraction f(a): voxels farther than a from any occupied voxel.
   3. obstruction-limited long-time diffusion D_obs/D0 for a probe of radius a: lattice random walk in the accessible space.
@@ -35,8 +36,41 @@ _LIB = [None]
 
 def lib_beads(lid):
     if lid not in _beads:
-        z = np.load(os.path.join(_LIB[0], f"{lid}.npz")); _beads[lid] = z["beads"].astype(np.float32)
+        from wholecell.library import access
+        z = access.load_named(_LIB[0], lid)
+        if z is None:
+            raise FileNotFoundError(f"library entry {lid} not in {_LIB[0]}")
+        _beads[lid] = z["beads"].astype(np.float32)
     return _beads[lid]
+
+
+_points = {}
+
+
+def _has_blobs(lid):
+    from wholecell.library import access
+    z = access.load_named(_LIB[0], lid)
+    return "blob_c" in z.files and len(z["blob_c"]) > 0
+
+
+def lib_points(lid, vox, r_bead):
+    """occupancy points of a library entry: its residue / nucleotide beads plus, for unified entries with disorder blobs
+    (blob_c, blob_r: spheres), a vox lattice filling each blob sphere to radius r - r_bead, so the occupied union is the
+    blob's volume (per-file v10 / v9 entries have no blobs: beads only, as before)"""
+    if lid not in _points:
+        from wholecell.library import access
+        b = lib_beads(lid)
+        z = access.load_named(_LIB[0], lid)
+        if "blob_c" in z.files and len(z["blob_c"]):
+            fill = [b]
+            for c, r in zip(np.asarray(z["blob_c"], np.float32), np.asarray(z["blob_r"], np.float32)):
+                rf = max(float(r) - r_bead, 0.0)
+                k = np.arange(-rf, rf + 1e-6, vox) if rf > 0 else np.zeros(1)
+                g = np.stack(np.meshgrid(k, k, k, indexing="ij"), -1).reshape(-1, 3)
+                fill.append((g[(g ** 2).sum(1) <= rf * rf + 1e-9] + c).astype(np.float32))
+            b = np.concatenate(fill)
+        _points[lid] = b
+    return _points[lid]
 
 
 def qmat(q):
@@ -50,7 +84,10 @@ def calibrate_r(names, mass_kda, vox, n=40, seed=0):
     rng = np.random.default_rng(seed); idx = rng.choice(len(names), min(n, len(names)), replace=False)
     rs = np.arange(0.0, 1.5, 0.05); ratios = []
     for i in idx:
-        b = lib_beads(names[i]); lo = b.min(0) - 2; dims = np.ceil((b.max(0) + 2 - lo) / vox).astype(int) + 1
+        b = lib_beads(names[i])
+        if not len(b) or _has_blobs(names[i]):           # calibrate on entries whose beads carry all of their mass
+            continue                                     # (unified entries with disorder blobs: part of the mass is in blobs)
+        lo = b.min(0) - 2; dims = np.ceil((b.max(0) + 2 - lo) / vox).astype(int) + 1
         if np.prod(dims) > 4e7: continue
         g = np.ones(dims, bool); ij = np.floor((b - lo) / vox).astype(int); g[ij[:, 0], ij[:, 1], ij[:, 2]] = False
         d = ndimage.distance_transform_edt(g) * vox
@@ -79,7 +116,7 @@ def gather(box_lo, A, key, L, PL, P_):
         for ty, pos, qu, names in srcs:
             pos = np.asarray(pos); k = np.where(np.all((pos > lo - 30) & (pos < hi + 30), axis=1))[0]
             for i in k:
-                b = lib_beads(names[ty[i]]) @ qmat(np.asarray(qu[i], float)).T + pos[i]
+                b = lib_points(names[ty[i]], P_["vox"], P_["r_bead"]) @ qmat(np.asarray(qu[i], float)).T + pos[i]
                 b = b[np.all((b > lo) & (b < hi), axis=1)]
                 if len(b): pts.append(b)
         if A["moff"] is not None:
@@ -149,6 +186,7 @@ def run(cfg, bdir, inp: common.Inputs, out_json, out_tsv, overwrite=False, n_box
     key = {tuple(t): i for i, t in enumerate(M[["ti", "tj", "tk"]].values)}
     cal_seed = 0 if legacy else seeds.seed_int(cfg, "validate.crowding.calibrate")
     r_bead, curve = calibrate_r(names, mass, VOX, seed=cal_seed)
+    P_["r_bead"] = r_bead                                 # blob fill radius (lib_points)
     rng = np.random.default_rng(1 if legacy else seeds.seed_int(cfg, "validate.crowding.boxes"))
     rows = []
     pad = 10

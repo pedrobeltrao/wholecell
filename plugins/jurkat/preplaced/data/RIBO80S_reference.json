@@ -1,0 +1,38 @@
+{
+ "method": "reference ribosome_80S_reference.npz (4V88) carried to 8YOO by rRNA phosphates paired by sequence alignment (identical aligned nucleotides), trimmed Kabsch",
+ "rrna_chains": [
+  {
+   "a": "A1",
+   "b": "L5",
+   "pairs": 2496
+  },
+  {
+   "a": "A2",
+   "b": "S2",
+   "pairs": 1399
+  },
+  {
+   "a": "A4",
+   "b": "L8",
+   "pairs": 115
+  },
+  {
+   "a": "A3",
+   "b": "L7",
+   "pairs": 79
+  }
+ ],
+ "rrna_median_dev_nm": 0.151,
+ "rrna_kept_fraction": 0.75,
+ "inputs": {
+  "reference": "plugins/yeast/preplaced/data/ribosome_80S_reference.npz",
+  "cif_from": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/4V88-assembly1.cif.gz",
+  "cif_to": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/structures/pdb/assemblies/8yoo-assembly1.cif.gz",
+  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/library_v5/jurkat/library/packed/library"
+ },
+ "file": "RIBO80S_reference.npz",
+ "ref_structure": "8YOO",
+ "ref_residues": 11289,
+ "channel_points": 29,
+ "note": "channel (5'->3') and unpushed disome pose (trailing ribosome in the leading one's frame; [w,x,y,z] quaternion, translation nm) in the coordinates of the reference structure (nm); ref_* = C-alpha positions of its ribosomal proteins by (UniProt accession, residue number). Mapped into the library entry frame in the build (wholecell/preplaced/libframe.py ribosome_geometry)."
+}

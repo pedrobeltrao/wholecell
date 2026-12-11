@@ -1,0 +1,20 @@
+# new in wholecell (next build, 2026-12-07): SMALL WIRING TEST of the Jurkat chromatin v9 switch
+# (fragments/next_chromatin_jurkat.yaml) before the relaxed inputs exist: jurkat_next_test.yaml (pack restricted to 4
+# tiles, incl. nucleoplasm 7013) with the chromatin v9 inputs replaced by the UNRELAXED placement files of the same format
+# (v9/prepass/ from s7v9_assemble.py on v9/place/, the linker points from v9/place_pts/make_pts.py). Proves inventory
+# consumption, pre-placed manifest, the pack index with the 676 M linker DNA beads, validate and export; numbers are not
+# a build. Unchecked md5 (null): stand-ins only.
+extends: jurkat_next_test.yaml
+validate:
+  chromatin:
+    expected_md5: null
+frozen_inputs:
+  pre_chromatin_v9: {path: "{data_root}/data/derived/chromatin/v9/prepass/chromatin_cell1.npz", md5: null}
+  pre_chromatin_v9_json: {path: "{data_root}/data/derived/chromatin/v9/prepass/chromatin_cell1.json", md5: null}
+  pre_mrna_nascent_v9: {path: "{data_root}/data/derived/chromatin/v9/prepass/mrna_nascent_cell1.npz", md5: null}
+  pre_linker_dna_v9_pts: {path: "{data_root}/data/derived/chromatin/v9/place_pts/linker_dna_pts_cell1.npz", md5: null}
+  inv_chromatin_v9_json: {path: "{data_root}/data/derived/chromatin/v9/prepass/chromatin_cell1.json", md5: null}
+  val_chromatin_v9_relax: {path: "{data_root}/data/derived/chromatin/v9/relax_identity_20261206/RELAX.json", md5: null}
+  val_chromatin_v9_check: {path: "{data_root}/data/derived/chromatin/v9/place/check.json", md5: null}
+  val_chromatin_v9_measure: {path: "{data_root}/data/derived/chromatin/v9/place/measure.json", md5: null}
+  val_chromatin_v9_nucstats: {path: "{data_root}/data/derived/chromatin/v9/measure/jurkat/stats.json", md5: null}

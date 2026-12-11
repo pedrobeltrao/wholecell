@@ -16,7 +16,7 @@ membranes:
   - {name: ER, kind: field, field: er}                              # ER membrane = er field
   - {name: MITO_OM, kind: field, field: mito}                       # mito outer membrane = mito field
   - {name: MITO_IM, kind: inner_cristae, of: MITO_OM, offset: IMS_W}   # matrix = OM + IMS_W carved by cristae; SDF = -matrix
-  - {name: GOLGI, kind: golgi_cisternae, field: golgi, clear_of: [MITO_OM, ER]}   # blob, or cisternae inside it (section golgi_cis)
+  - {name: GOLGI, kind: golgi_cisternae, field: golgi, clear_of: [MITO_OM, ER]}   # blob, or cisternae inside it (section golgi_cis); no section = the plain field (em_cell1_v9g: EM cisternal midsurface)
   - {name: ENDO, kind: field, field: endo}                          # endosome / lysosome membrane = endo field
   - {name: CELL_OUTER, kind: wall, of: PM}                          # domain wall: min(PM, height above the open face)
 
@@ -39,7 +39,8 @@ labels:
   - {label: er_lumen, if: ["ER < 0"]}                                                     # ER lumen
   - {label: golgi_lumen, if: ["GOLGI < 0"], requires: [field:golgi]}                      # Golgi cisternal lumen
   - {label: endolysosome_lumen, if: ["ENDO < 0"], requires: [field:endo]}                 # endosome / lysosome lumen
-  - {label: golgi_intercisternal, if: ["field:golgi < 0"], requires: [section:golgi_cis]}  # inside the Golgi envelope, between cisternae
+  - {label: golgi_intercisternal, if: ["field:golgi < 0"], requires: [section:golgi_cis]}  # inside the Golgi envelope, between cisternae (procedural cisternae, <= em_cell1_v8r)
+  - {label: golgi_intercisternal, if: ["field:golgi_env < 0"], requires: [field:golgi_env]}  # stack envelope of an EM Golgi, outside the lumen (em_cell1_v9g)
   - {label: cytosol}                                                                      # everything else
 
 # CLEARANCE (packer, min_mem_dist_g): min over membranes of |d| - half thickness, + HALF; CELL_OUTER is a hard wall

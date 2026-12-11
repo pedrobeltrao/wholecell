@@ -1,0 +1,64 @@
+# Next build (yeast v10), structure library preset unified_v1: library.mode unified (wholecell/library/unified_stage.py;
+# builder wholecell/library/unified.py; species table from this build's assembly output: wholecell/library/species_table.py).
+# Fragment of config/cells/yeast_next.yaml (wholecell.config `fragments:`); was next_structures_unified_v1.yaml (yeast).
+frozen_inputs:
+  nx_afdb_yeast_tar: {path: "{data_root}/data/inputs_cache/afdb_v6/UP000002311_559292_YEAST_v6.tar", md5: ce6128f5839d98b3a98bf1e7e0a00dab,
+                      why: "AlphaFold DB v6 yeast proteome (copy of {yeast_root}/inputs, 2026-12-03; = v9)", kind: structures,
+                      licence: "AlphaFold DB CC BY 4.0"}
+  nx_afdb_yeast_tar_index: {path: "{data_root}/data/inputs_cache/afdb_v6/afdb_yeast_v6_tar_index.json", md5: 039fbeab82f35b6d3be2a8ac20287c11,
+                            why: "accession -> (offset, size) of the F1 model"}
+  nx_uniprot_yeast_features: {path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_yeast_features_v2.tsv.gz",
+                              md5: ad16761e6f2a6334a5e7eb8953871b09, version: "UniProt 2026_04 (REST stream proteome:UP000002311, 2026-12-03)",
+                              why: "signal / transit / propeptides, TRANSMEM, TOPO_DOM, INTRAMEM, subcellular location, sequence", kind: annotation}
+  nx_yeast_afdb_homodimers: {path: "{yeast_root}/inputs/afdb_yeast_dimers/homodimers",
+                             manifest: "{repo}/plugins/yeast/data/library/afdb_homodimers_manifest.tsv.gz", md5: 0735e0cfd02eb4be3ed02137af4c2841,
+                             origin: "yeast_afdb_dimers (manifest_afdb_dimers.tsv of wholecell_frozen/yeast_x5, re-written as file/md5/bytes)",
+                             why: "AFDB yeast homodimer models (650)", kind: structures}
+  nx_yeast_afdb_heterodimers: {path: "{yeast_root}/inputs/afdb_yeast_dimers/heterodimers",
+                               manifest: "{repo}/plugins/yeast/data/library/afdb_heterodimers_manifest.tsv.gz", md5: 886a4fdfba5b5903352ce175ebb17fb0,
+                               origin: "as nx_yeast_afdb_homodimers", why: "AFDB yeast heterodimer models (1,252)", kind: structures}
+  nx_yeast_pdb_extra: {path: "{data_root}/data/inputs_cache/yeast_pdb_assemblies_2026-12-03/assemblies",
+                       why: "RCSB assembly-1 files fetched by the assembly agent 2026-12-03 (md5.txt next to the folder)", kind: structures}
+  nx_pdb_assemblies_extra: {path: "{data_root}/data/inputs_cache/pdb_assemblies_extra_2026-12-03/assemblies",
+                            manifest: "{data_root}/data/inputs_cache/pdb_assemblies_extra_2026-12-03/manifest.tsv", md5: c55e7923b8f9ecf4ca0a066a01f4bc58,
+                            why: "6 RCSB assembly-1 files missing from every cache (review L8: MRI1, YFH1, SLM1, TES1 homo2; SMX2_SMD3, UBC9_MMS21)",
+                            url: "https://files.rcsb.org/download/<ID>-assembly1.cif.gz", version: "fetched 2026-12-03", kind: structures}
+  nx_yeast_pdb_homo: {path: "{data_root}/data/inputs_cache/yeast_pdb_homo_2026-12-03/assemblies",
+                      why: "RCSB assembly-1 files of the yeast homo-oligomer PDB entries (assembly rev. 2026-12-03, scripts/dev/pdb_homo_fetch.py;
+                        md5.txt next to the folder; = next_yeast_pdb_homo of next_assembly_yeast.yaml on next/rules)", kind: structures}
+  nx_yeast_sifts: {path: "{data_root}/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz", md5: e57ffdf1c227c8d4d194c7e78d5167b0,
+                   why: "SIFTS pdb_chain_uniprot (= Jurkat inv_sifts)", kind: structure}
+  nx_curated_v9_lib: {path: "{results_root}/yeast/20261123-329246b-s0-v9/engine/lib",
+                      why: "source of library.unified.templates (pre-placed templates that are not assembly species, e.g. MT lattice unit, F-actin; next_consumers_yeast.yaml) and, for assembly outputs before rev. 2026-12-03 only, of curated:<id> rows (20 machines + 11 legacy oligomers)", kind: structures}
+library:
+  mode: unified
+  unified:
+    preset: unified_v1
+    assembly: "{build}/inventory/assembly"
+    afdb_tar: nx_afdb_yeast_tar
+    afdb_tar_index: nx_afdb_yeast_tar_index
+    features: nx_uniprot_yeast_features
+    afdb_complex_dirs: [nx_yeast_afdb_homodimers, nx_yeast_afdb_heterodimers]
+    pdb_dir: yeast_pdb_cache
+    pdb_dirs_extra: [nx_yeast_pdb_extra, nx_yeast_pdb_homo, nx_pdb_assemblies_extra]
+    orient: {NPC: ring_axis}            # the one orientation override (rows without an orient value; default auto)
+    # NPC (7N9F) FG segments (2026-12-04, DECISION: the FG mesh, 128 chains per pore, represents them; excluded volume
+    # counted once): their unobserved residues get NO blob on the NPC entry. Ranges = exactly what the fg_mesh builder
+    # threads (wholecell/preplaced/libframe.py fg_anchors): first FG residue (libframe.FG_YEAST) to the chain's lowest
+    # observed residue - 1 (7N9F: NSP1 589 / 637 by chain, NUP57 287, NUP49 270, NUP159 1103). In the 16 NSP1 chains
+    # anchored at 589, [1, 636] also drops 9 unthreaded residues of two internal gaps (608-609, 630-636). NUP159 1-387
+    # (beta-propeller, not threaded) keeps its blob. Per pore (r3, 2026-12-04): 59,104 residues / 128 blobs / 11,800 nm3
+    # of blob volume removed (blob volume 25,502 -> 13,702 nm3; the mesh threads 58,960 residues). Entry meta n_unbuilt.
+    no_blobs:
+      NPC: {P14907: [[1, 636]], P48837: [[1, 286]], Q02199: [[1, 269]], P40477: [[388, 1102]]}   # NSP1, NUP57, NUP49, NUP159
+    # nucleosome (1ID3 with its DNA I,J, machines.tsv keep_nucleic) stored in the frame of the v9 nucleosome entry
+    # (1ID3 beads - mean), the frame the yeast chromatin builders were written for (exact superposition of the entry's
+    # C-alphas, reference file made once by libframe.make_frame_reference)
+    frames: {nucleosome: plugins/yeast/preplaced/data/nucleosome_frame_reference.npz}
+    # ribosome_80S_RAC template (rac.decorate / mrna_threads.rac_spheres: beads = the ribosome_80S entry's, then the RAC
+    # beads) = the library's ribosome_80S entry + the 963 RAC beads of the v9 template (7Z3N RAC on 4V88) carried onto it
+    # by the 4V88 C-alphas (replaces the curated v9 copy, whose ribosome part was the v9 4V88 bead set)
+    composites: {ribosome_80S_RAC: {base: ribosome_80S, add: plugins/yeast/preplaced/data/ribosome_80S_RAC_reference.npz}}
+    sifts: nx_yeast_sifts
+    curated: nx_curated_v9_lib
+    nproc: 16

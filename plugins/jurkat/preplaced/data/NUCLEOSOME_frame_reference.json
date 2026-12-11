@@ -1,0 +1,57 @@
+{
+ "file": "NUCLEOSOME_frame_reference.npz",
+ "species": "NUCLEOSOME",
+ "entry": "8guk",
+ "ref_residues": 765,
+ "frame": "v10 library NUCLEOSOME (1KX5 beads - mean; curated v10 entry): the frame of the frozen chromatin pre_chromatin_v8_rep5 instances",
+ "method": "library entry residues (source frame) -> reference structure by C-alphas of the named chain pairs (sequence-aligned identical residues, Kabsch), minus the mean of the reference structure's beads (CA / P or C4')",
+ "chain_pairs": [
+  {
+   "a": "A",
+   "b": "A",
+   "pairs": 96
+  },
+  {
+   "a": "B",
+   "b": "B",
+   "pairs": 80
+  },
+  {
+   "a": "C",
+   "b": "C",
+   "pairs": 106
+  },
+  {
+   "a": "D",
+   "b": "D",
+   "pairs": 90
+  },
+  {
+   "a": "E",
+   "b": "E",
+   "pairs": 96
+  },
+  {
+   "a": "F",
+   "b": "F",
+   "pairs": 80
+  },
+  {
+   "a": "G",
+   "b": "G",
+   "pairs": 107
+  },
+  {
+   "a": "H",
+   "b": "H",
+   "pairs": 90
+  }
+ ],
+ "ca_rms_nm": 0.109,
+ "ca_pairs": 745,
+ "inputs": {
+  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/r3_lib/pre_jurkat/library/packed/library",
+  "cif_entry": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/structures/pdb/assemblies/8guk-assembly1.cif.gz",
+  "cif_ref": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/structures/pdb/assemblies/1kx5-assembly1.cif.gz"
+ }
+}

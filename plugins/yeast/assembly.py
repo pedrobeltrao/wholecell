@@ -231,3 +231,99 @@ def x5_ingredients(ctx):
 
 x5_ingredients.PREV = ["assembly/ingredients.csv"]
 register("inventory_builder", "yeast.x5_ingredients")(x5_ingredients)
+
+
+# ------------------------------------------------------------------ unified preset (pools: unified; next build 2026-12-03)
+# The yeast-only parts of unified_v1 (rev. 2026-12-03: the ER-docked 80S, the inner-membrane mitoribosome, the III2IV2
+# supercomplex and the Arp2/3 step were composite / curated structures with their own copy rules and are no longer built;
+# the Complex Portal subunit complexes stay). Pre-ribosome stages go through the core PDB builder (unified.pdb_machine).
+import re as _re
+
+_RPROT = _re.compile(r"^(RP[LS]\d+[AB]?|RPP[012][AB]?|ASC1)$")     # r-protein units (families: A / B pooled)
+
+
+def u_preribosomes(st):
+    """pre-ribosome stages as cell-specific machines (decision 2026-12-03; data.preribosomes: stage, pdb, comp_weights):
+    subunits / stoichiometry / chain map / rRNA from the stage structure (core PDB builder), r-proteins included; copies
+    = the copies rule over the assembly FACTORS (r-proteins are 10-100x more abundant and would set the particle count;
+    they are raised to it, rule median_rule); run before the 80S machine, which then takes the r-proteins left"""
+    from wholecell.inventory.assembly import unified as U
+    from wholecell.inventory.assembly.steps import read_curated
+    T = read_curated(st.data["preribosomes"])
+    fam = U.families(st)
+    rows = []
+    for r in T.itertuples(index=False):
+        sp = U.pdb_species(st, r.pdb, None)
+        rated = None
+        if sp is not None:
+            rated = {fam.get(g, (g, [g]))[0] for g in sp["stoich"]}
+            rated = {u for u in rated if not _RPROT.match(u)}
+        a, out = U.pdb_machine(st, r.stage, r.pdb, "copies_rule", comp_weights=r.comp_weights or None, rated=rated)
+        st.ctx.say(f"  {r.stage} ({r.pdb}): {out}")
+        rows.append(dict(machine=r.stage, pdb=r.pdb, outcome=out, copies=a["copies"] if a else 0.0,
+                         label=a["label"] if a else "", n_types=len(a["sub"]) if a else 0,
+                         dropped_chains=json.dumps(a["dropped_chains"]) if a else ""))
+    st.machine_rows = getattr(st, "machine_rows", []) + rows
+
+
+def u_f_actin(st):
+    """F-actin (cables + patches) reserved from the free ACT1 pool for the pre-placed builders (ledger 'reserve');
+    writes f_actin.json as the legacy step"""
+    _env(st)
+    import actin_patches as ap
+    import cytoskeleton as cs
+    total = st.inv0["ACT1"]
+    free = st.free["ACT1"]
+    want = {"cables": cs.CABLE_FRACTION * total, "patches": ap.PATCH_FRACTION * total}
+    f = min(1.0, free / sum(want.values()))
+    res = {k: v * f for k, v in want.items()}
+    for k, v in res.items():
+        st.reserve("ACT1", v, f"f_actin_{k}", f"F-actin {k}: {v:,.0f} subunits placed by the pre-placed builders", "F_actin")
+    st.write_json(dict(res, total_act1=total), "f_actin.json", indent=1)
+    st.ctx.say(f"F-actin reserved: cables {res['cables']:,.0f}, patches {res['patches']:,.0f} of {total:,.0f} ACT1")
+
+
+for _n, _f in (("yeast_u_preribosomes", u_preribosomes), ("yeast_u_f_actin", u_f_actin)):
+    register("assembly_step", _n)(_f)
+u_f_actin.outputs = ["f_actin.json"]
+def x5_ingredients_labelled(ctx):
+    """yeast.x5_ingredients with correct structure-source labels (next build, plan B4; v9 keeps yeast.x5_ingredients):
+    AFDB heterodimers ('<a>_<b>_het', assembly/heterodimers.csv accepted rows) -> kind afdb_heterodimer, struct_src
+    afdb_complex:<model>, stoich 1;1; homo-oligomers ('<gene>__homo', assembly/oligomers.csv) -> kind afdb_homodimer
+    (struct_src afdb_complex:<model>, stoich 2) or oligomer (pdb:<id>, stoich n) by the decision recorded there;
+    the inventory's 'afdb_monomer:' label is kept for monomers only. Copies, masses and row order unchanged."""
+    import re
+    import pandas as pd
+    out = x5_ingredients(ctx)
+    H = pd.read_csv(ctx.need("assembly/heterodimers.csv"))
+    H = H[H.decision == "accepted"]
+    het = {re.sub(r"\W+", "_", f"{a}-{b}").replace("-", "_") + "_het": m for a, b, m in zip(H.a, H.b, H.model)}
+    Ol = pd.read_csv(ctx.need("assembly/oligomers.csv"), keep_default_na=False)
+    import json as _json
+    omap = _json.load(open(ctx.need("assembly/oligo_map.json")))   # gene -> [library id, chains]
+    homo = {}
+    for r in Ol.itertuples():
+        m = re.match(r"AF dimer (AF-\d+)", str(r.decision)); p = re.match(r"PDB (\w+)(?: \((\d+)-mer\))?", str(r.decision))
+        if m:
+            homo[f"{r.ing_id}__homo"] = ("afdb_homodimer", f"afdb_complex:{m.group(1)}", "2")
+        elif p:
+            n = p.group(2) or (str(int(omap[r.ing_id][1])) if r.ing_id in omap else "")
+            homo[f"{r.ing_id}__homo"] = ("oligomer", f"pdb:{p.group(1)}", n)
+    k_het = out.ing_id.isin(het)
+    out.loc[k_het, "struct_src"] = "afdb_complex:" + out.loc[k_het, "ing_id"].map(het)
+    out.loc[k_het, "kind"] = "afdb_heterodimer"
+    out.loc[k_het, "stoich"] = "1;1"
+    for i, (kind, src, n) in homo.items():
+        sel = out.ing_id == i
+        if sel.any():
+            out.loc[sel, "kind"] = kind; out.loc[sel, "struct_src"] = src
+            if n:
+                out.loc[sel, "stoich"] = n
+    ctx.say(f"yeast.x5_ingredients_labelled: {int(k_het.sum())} heterodimers -> afdb_complex, "
+            f"{int(out.ing_id.isin(homo).sum())} homo-oligomers relabelled")
+    return out
+
+
+x5_ingredients_labelled.PREV = ["assembly/ingredients.csv", "assembly/heterodimers.csv", "assembly/oligomers.csv",
+                                "assembly/oligo_map.json"]
+register("inventory_builder", "yeast.x5_ingredients_labelled")(x5_ingredients_labelled)

@@ -115,7 +115,10 @@ preplaced:
 ```
 `mode: build` runs the registered module; `frozen` reads a declared input. `depends_on_geometry` must equal
 `geometry.package` id, else the build fails (implemented in B6, 2026-11-17: `preplaced --step manifest`, suite C16
-`depends_on_geometry_mismatch`; a module built in the build depends on its package by construction) (human chromatin/MTs built on older geometry, H merge_notes §7.7;
+`depends_on_geometry_mismatch`; a module built in the build depends on its package by construction; a frozen module
+declared for the package's parent (manifest `generator.parent`) is accepted when `geometry.carried_frozen_modules:
+{<parent id>: {modules: [...], reason: ...}}` names it, e.g. the nuclear modules of em_cell1_v8r on em_cell1_v9g,
+which changed only around the Golgi) (human chromatin/MTs built on older geometry, H merge_notes §7.7;
 cellgeom_v1 check 10). Yeast lists its builders here (rabl_chromatin, spb, eisosomes, ...; Y merge_notes §10.7).
 
 ### 3.5 `pack` (consumer: `wholecell/pack/regions.py`, `virtual.py`)

@@ -18,6 +18,10 @@ Config:
                                     # a module file written by the serial pass (preplaced.serial.exports; B4)
       drops:                        # frozen drop lists (instances of one module displaced by a later one)
         - {target: chromatin, json: <legacy drop json: n, drop, why>}
+      consumed_as: {<library id>: {<species>: <copies per instance>}}   # next build: consumption of template
+                                    # instances booked on assembly species (consumed_as(); manifest step); a species key
+                                    # "A|B" (paralog group) splits the copies over A and B in proportion to their pack
+                                    # table copies; the manifest step FAILS when a species is overdrawn
 Paths are config strings (placeholders resolved; frozen files are declared with checksums in frozen_inputs and
 verified by the `frozen` stage). `module:<name>` = the npz selected for that module; `build:<rel>` = a file of this
 build. Builders are registered `preplaced` components: build(geom, LIB, chrom, ing, ne_mesh, out_dir, seed, params).
@@ -194,10 +198,9 @@ def _drop_entry(dj, jpath, cfg=None):
 
 
 def _library(bdir):
-    import pandas as pd
-    L = pd.read_csv(os.path.join(bdir, "library", "library_manifest.tsv"), sep="\t")
-    L = L[L.path.str.endswith(".npz")]
-    return dict(zip(L.species, L.path))
+    """{species: library reference} (library_manifest.tsv, or the packed library: wholecell.library.access)"""
+    from wholecell.library import access
+    return access.manifest(bdir)
 
 
 def package_id(cfg, bdir):
@@ -212,18 +215,131 @@ def package_id(cfg, bdir):
 def check_depends_on_geometry(cfg, bdir):
     """`depends_on_geometry` of the frozen pre-placed modules (docs/reference/cell_config.md 3.4): a module whose files
     are used from a frozen input must declare the geometry package it was built on / checked against, and it must be
-    this build's package. Modules built in this build depend on its package by construction. -> (rows, mismatches)"""
+    this build's package. Modules built in this build depend on its package by construction. A frozen module declared
+    for the parent package is accepted when config geometry.carried_frozen_modules names it for that parent: {<parent
+    package id>: {modules: [names], reason: why the module's region is unchanged}} (em_cell1_v9g: only the Golgi
+    changed; the nuclear modules of em_cell1_v8r stay valid); the parent must be the package's generator.parent.
+    -> (rows, mismatches)"""
     pid = package_id(cfg, bdir)
+    carried = (cfg.get("geometry") or {}).get("carried_frozen_modules") or {}
+    if carried:
+        pkg = (cfg.get("geometry") or {}).get("package")
+        parent = (json.load(open(os.path.join(pkg, "manifest.json"))).get("generator") or {}).get("parent", {}).get("package_id")
+        if set(carried) - {parent}:
+            raise ValueError(f"config geometry.carried_frozen_modules: {sorted(set(carried) - {parent})} is not the parent "
+                             f"package ({parent}) of {pid}")
     rows, bad = [], []
     for m in _mods(cfg):
         built = (bool(m.get("builder")) and m.get("mode", "frozen") == "build") or m.get("mode") == "serial"   # serial: B4
         decl = m.get("depends_on_geometry")
         dep = pid if built else decl
         ok = dep == pid
-        rows.append(dict(name=m["name"], source="build" if built else "frozen", depends_on_geometry=dep, package_id=pid, ok=ok))
+        via = None
+        if not ok and not built and m["name"] in ((carried.get(decl) or {}).get("modules") or []):
+            ok, via = True, f"carried from {decl}: {carried[decl].get('reason', '')}"
+        rows.append(dict(name=m["name"], source="build" if built else "frozen", depends_on_geometry=dep, package_id=pid, ok=ok,
+                         **({"carried": via} if via else {})))
         if not ok:
             bad.append(f"{m['name']}: depends_on_geometry {decl!r} != package {pid!r}")
     return rows, bad
+
+
+def pack_copies(cfg, bdir):
+    """{species: copies} of the build's pack table (the species copies after the assembly, before the pre-placed
+    consumption; = pack stage Paths.pack_table without step kwargs)"""
+    import pandas as pd
+    p = (cfg.get("pack") or {}).get("dev_pack_table") or os.path.join(bdir, "inventory", "pack_table.tsv")
+    T = pd.read_csv(p, sep="\t", usecols=["ing_id", "copies"])
+    return dict(zip(T.ing_id.astype(str), T.copies.astype(float)))
+
+
+def split_group(key, n, avail):
+    """copies n of a consumed_as species key: 'A' -> {A: n}; paralog group 'A|B|...' -> n split over the members in
+    proportion to their available copies (avail: {species: copies}; e.g. the cohesin SA subunit over STAG1 / STAG2)"""
+    if "|" not in key:
+        return {key: n}
+    m = [x.strip() for x in key.split("|")]
+    a = [max(float(avail.get(x, 0.0)), 0.0) for x in m]
+    if sum(a) <= 0:
+        raise RuntimeError(f"preplaced.consumed_as: paralog group {key!r} has no available copies in the pack table")
+    return {x: n * ax / sum(a) for x, ax in zip(m, a)}
+
+
+def instance_counts(npz_path):
+    """{library id: placed instances} of a pre-placed instance npz (lib_ids + types), or None"""
+    import numpy as np
+    z = np.load(npz_path, allow_pickle=True)
+    if "lib_ids" not in z.files or "types" not in z.files:
+        return None
+    n = np.bincount(z["types"].astype(np.int64), minlength=len(z["lib_ids"]))
+    return {str(k): int(v) for k, v in zip(z["lib_ids"], n)}
+
+
+def consumed_as(cfg, bdir, name, jpath, avail=None, npz=None):
+    """Consumption of a pre-placed module booked on the assembly species its instances stand for (next build,
+    2026-12-04). preplaced.consumed_as = {library id: {species: copies per instance}}: a module whose json `consumed`
+    names such a library id (a library TEMPLATE without a species row, e.g. the Pol II 6DRD / cohesin of the frozen
+    Jurkat chromatin) gets a build copy preplaced/<name>/consumption_as.json with those copies booked on the species
+    (the json the pack index reads); the original counts stay in `consumed_source`. Rule of the map: the assembly's
+    complex species of that complex, else one copy per protein chain of the template's structure on the subunit species;
+    a chain of a paralog family is a group key 'A|B' (split_group; avail = pack_copies() when not given).
+    Without preplaced.consumed_as (v10 / v9) or without such keys: the module json itself."""
+    cmap = (cfg.get("preplaced") or {}).get("consumed_as") or {}
+    if not cmap:
+        return jpath
+    j = json.load(open(jpath))
+    c = j.get("consumed") or {}
+    cnt = instance_counts(npz) if npz and os.path.exists(npz) else None
+    if cnt is not None:                                  # next build: consumption = placed instances (no max(placed,
+        c2 = {k: (cnt[k] if k in cnt else v) for k, v in c.items()}   # inventory) rule of the frozen chromatin json)
+        if c2 != c:
+            print(f"preplaced {name}: consumption = placed instances: " + ", ".join(
+                f"{k} {c[k]:,.0f} -> {c2[k]:,.0f}" for k in c if c2[k] != c[k]), flush=True)
+            j = dict(j, consumed_json=c)
+            c = c2
+        elif not set(c) & set(cmap):
+            return jpath
+    elif not set(c) & set(cmap):
+        return jpath
+    if avail is None and any("|" in sp for k in c if k in cmap for sp in cmap[k]):
+        avail = pack_copies(cfg, bdir)
+    out = {}
+    for k, v in c.items():
+        for key, f in (cmap.get(k) or {k: 1}).items():
+            for sp, n in split_group(key, v * f, avail or {}).items():
+                out[sp] = out.get(sp, 0) + n
+    j = dict(j, consumed=out, consumed_source=c, consumed_as={k: cmap[k] for k in c if k in cmap}, consumed_as_of=jpath)
+    p = os.path.join(bdir, "preplaced", name, "consumption_as.json")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + f".tmp{os.getpid()}"
+    json.dump(j, open(tmp, "w"), indent=1)
+    os.replace(tmp, p)
+    print(f"preplaced {name}: consumption of {sorted(set(c) & set(cmap))} booked on "
+          f"{sorted({s_ for k in c if k in cmap for s_ in cmap[k]})} ({p})", flush=True)
+    return p
+
+
+def check_consumed_as(cfg, jsons, avail, tol=0.5):
+    """FAIL (RuntimeError) when the pre-placed modules together consume more copies of any species with a pack-table row
+    (incl. the consumed_as species the map books template instances on) than the pack table has (copies after the
+    assembly; tol copies of float slack); consumed keys without a row are listed. Returns {species: (consumed, available)}."""
+    cmap = (cfg.get("preplaced") or {}).get("consumed_as") or {}
+    tgt = {x.strip() for m in cmap.values() for key in m for x in key.split("|")}
+    tot = {}
+    for jp in jsons:                                     # every consumed species with a pack-table row is checked
+        for k, v in (json.load(open(jp)).get("consumed") or {}).items():
+            tot[k] = tot.get(k, 0.0) + float(v)
+    no_row = sorted(k for k in tot if k not in avail and k not in tgt)
+    if no_row:
+        print(f"preplaced consumption without a pack-table row (not subtracted from any species): {no_row}", flush=True)
+    res = {k: (tot.get(k, 0.0), float(avail.get(k, 0.0))) for k in sorted(tgt | (set(tot) & set(avail)))}
+    bad = {k: v for k, v in res.items() if v[0] > v[1] + tol}
+    if bad:
+        raise RuntimeError("preplaced.consumed_as overdraws species (pre-placed consumption > pack table copies after the "
+                           "assembly): " + "; ".join(f"{k}: consumed {c:,.0f} > available {a:,.0f}" for k, (c, a) in bad.items())
+                           + ". Fix preplaced.consumed_as (e.g. a paralog group 'A|B') or the assembly; the pack would clip "
+                           "these species to 0 silently.")
+    return res
 
 
 def _manifest(cfg, bdir):
@@ -238,11 +354,12 @@ def _manifest(cfg, bdir):
     fi = cfg.get("frozen_inputs") or {}
     by_path = {v["path"]: (k, v.get("md5") or v.get("sha256")) for k, v in fi.items()}
     inst, beads, drops = [], [], []
+    avail = pack_copies(cfg, bdir) if (cfg.get("preplaced") or {}).get("consumed_as") else None
     for m in _mods(cfg):
         s = selected(cfg, bdir, m["name"])
         e = dict(name=m["name"], npz=s["npz"], source=s.get("source", "frozen"), depends_on_geometry=deps[m["name"]])
         if s.get("json"):
-            e["json"] = s["json"]
+            e["json"] = consumed_as(cfg, bdir, m["name"], s["json"], avail, npz=s.get("npz"))
         if s.get("drop_npy"):
             e["drop_npy"] = s["drop_npy"]
         e["frozen_input"], e["checksum"] = by_path.get(s["npz"], (None, None))
@@ -257,6 +374,9 @@ def _manifest(cfg, bdir):
         p = _resolve(cfg, bdir, d["json"])
         e = _drop_entry(json.load(open(p)), p, cfg); e["target"] = d["target"]
         drops.append(e)
+    if avail is not None:                               # next build: no species overdrawn by consumed_as
+        chk = check_consumed_as(cfg, [e["json"] for e in inst if e.get("json")], avail)
+        print("preplaced consumed_as check: " + ", ".join(f"{k} {c:,.0f}/{a:,.0f}" for k, (c, a) in chk.items()), flush=True)
     names = [m["name"] for m in inst]
     for d in drops:
         if d["target"] not in names:

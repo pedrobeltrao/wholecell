@@ -1,0 +1,62 @@
+# new in wholecell (next build, 2026-12-07): Jurkat chromatin v9 (DNA-constrained two-state placement + GPU relaxation,
+# chromatin review 2026-12-05, prototype rounds 2-3, approved by P. Beltrao) in the next build. Fragment of
+# jurkat_next.yaml (merged key by key; lists replaced: preplaced.modules below is the jurkat.yaml list with three changes).
+#   preplaced.modules  chromatin -> pre_chromatin_v9 (+ json), mrna_nascent -> pre_mrna_nascent_v9, + linker_dna: the real
+#                      linker DNA beads of the placement (3-bp beads, radius 1 nm; 676 M points, s7v9_assemble.py --pts)
+#                      as a beads module: the packer avoids linker DNA (pack index mrna_pts, ~8.1 GB float32, loaded
+#                      once before the pack workers fork; Pedro 2026-12-06: include it). The export draws them as threads.
+#   inventory          chromatin consumption (H1 / Pol II / CTCF / cohesin copies, nucleosome count) from the v9 json
+#   validate           chromatin metrics copied from the v9 outputs (relaxation, checks, whole-nucleus statistics)
+# Inputs are written by data/derived/chromatin/v9/run_chain.sh (relaxation -> s5v9_decorate -> s7v9_assemble --pts,
+# outputs in v9/relax/, v9/decorate_relaxed/, v9/assembled_relaxed/); the md5 PIN-placeholder entries are pinned by
+# scripts/dev/pin_frozen_md5.py after those files exist (a commit of its own; until then the frozen check fails).
+# The v8 chromatin inputs stay declared in jurkat.yaml (old builds and jurkat_v7_port.yaml reproduce unchanged).
+inventory:
+  params:
+    jurkat.v7:
+      chromatin_json: inv_chromatin_v9_json
+    assembly_unified:
+      data:
+        nucleosome_count_json: inv_chromatin_v9_json
+preplaced:
+  modules:                         # order = pre-pass library order of the pack index
+    - {name: chromatin, kind: instances, mode: frozen, npz: pre_chromatin_v9, json: pre_chromatin_v9_json, depends_on_geometry: jurkat/em_cell1_v8r}   # v9: same v8 fields / NE SDF as the v8 chromatin
+    - {name: polysomes, kind: instances, mode: serial, npz: "build:preplaced/serial/modules/polysomes.npz", json: "build:preplaced/serial/modules/polysomes.json"}
+    - {name: microtubules, kind: instances, mode: serial, npz: "build:preplaced/serial/modules/microtubules.npz", json: "build:preplaced/serial/modules/microtubules.json"}
+    - {name: cytoskeleton_rest, kind: instances, mode: serial, npz: "build:preplaced/serial/modules/cytoskeleton_rest.npz", json: "build:preplaced/serial/modules/cytoskeleton_rest.json"}
+    - {name: npc, kind: instances, mode: serial, npz: "build:preplaced/serial/modules/npc.npz", json: "build:preplaced/serial/modules/npc.json"}
+    - {name: atp_synthase, kind: instances, mode: serial, npz: "build:preplaced/serial/modules/atp_synthase.npz", json: "build:preplaced/serial/modules/atp_synthase.json"}
+    - name: lamina
+      kind: instances
+      mode: build
+      rebuild_check: true
+      builder: lamina_lattice
+      seed_stream: prepass.lamina
+      params: {genes: [LMNB1, LMNB2, LMNA], inventory_key: lamina, patch_nm: 500.0, pore_x_nm: 80.0, pore_z_nm: 150.0,
+               lat_f: 1.0, priority: chromatin}
+      inputs: {chromatin: "module:chromatin", table: "build:inventory/rules/jurkat.v6/ingredients.tsv", ne_mesh: "layer:ne_mesh"}
+      frozen: {npz: pre_lamina_v7, json: pre_lamina_v7_json, drop_json: pre_chromatin_drop_lamina_v7}
+      drops_target: chromatin
+    - {name: mrna, kind: beads, mode: serial, npz: "build:preplaced/serial/modules/mrna.npz"}
+    - {name: mrna_nuclear, kind: beads, mode: serial, npz: "build:preplaced/serial/modules/mrna_nuclear.npz"}
+    - {name: mtdna, kind: beads, mode: serial, npz: "build:preplaced/serial/modules/mtdna.npz"}
+    - {name: mrna_nascent, kind: beads, mode: frozen, npz: pre_mrna_nascent_v9, depends_on_geometry: jurkat/em_cell1_v8r}
+    - {name: linker_dna, kind: beads, mode: frozen, npz: pre_linker_dna_v9_pts, depends_on_geometry: jurkat/em_cell1_v8r}
+validate:
+  inputs:
+    mrna_nascent: "{data_root}/data/derived/chromatin/v9/assembled_relaxed/prepass/mrna_nascent_cell1.npz"
+  chromatin:
+    preplaced_input: pre_chromatin_v9
+    expected_md5: 540950c04019f231f86c7dcb2e83eb35
+    metric_inputs: [val_chromatin_v9_relax, val_chromatin_v9_check, val_chromatin_v9_measure, val_chromatin_v9_nucstats]
+    headline: {}
+frozen_inputs:
+  pre_chromatin_v9: {path: "{data_root}/data/derived/chromatin/v9/assembled_relaxed/prepass/chromatin_cell1.npz", md5: 540950c04019f231f86c7dcb2e83eb35, origin: "chromatin v9: s5v9_place (DNA-constrained two-state) + s5v9_relax_waves (GPU, eps 5 kT, 600 sweeps) + s5v9_decorate + s7v9_assemble (2026-12-07)", why: "relaxation (GPU MC, 22 GPU-h) not rerun in the build"}
+  pre_chromatin_v9_json: {path: "{data_root}/data/derived/chromatin/v9/assembled_relaxed/prepass/chromatin_cell1.json", md5: 86e651e59929ff5f0ef8ea20bf6ddc5f, origin: "as pre_chromatin_v9", why: "pre-pass consumption"}
+  pre_mrna_nascent_v9: {path: "{data_root}/data/derived/chromatin/v9/assembled_relaxed/prepass/mrna_nascent_cell1.npz", md5: 3fb8db52dd409637da57b44e8d1df47b, origin: "as pre_chromatin_v9 (functional layer of s5v9_decorate)", why: "nascent RNA beads"}
+  pre_linker_dna_v9_pts: {path: "{data_root}/data/derived/chromatin/v9/assembled_relaxed/prepass/linker_dna_pts_cell1.npz", md5: a4d02cf00110a6dddf9203b38f1b1e7a, origin: "s7v9_assemble.py --pts on the relaxed placement", why: "linker DNA beads (pack obstacles, export threads)"}
+  inv_chromatin_v9_json: {path: "{data_root}/data/derived/chromatin/v9/assembled_relaxed/prepass/chromatin_cell1.json", md5: 86e651e59929ff5f0ef8ea20bf6ddc5f, why: "PRE-PASS: v9 chromatin summary (nucleosome count, chromatin-bound copies)", kind: prepass}
+  val_chromatin_v9_relax: {path: "{data_root}/data/derived/chromatin/v9/relax/relax.json", md5: f843632ec264b50397dd34dd3674ddf8, origin: "s5v9_relax_waves.py", why: "relaxation diagnostics"}
+  val_chromatin_v9_check: {path: "{data_root}/data/derived/chromatin/v9/relax/check.json", md5: 670f569f62872adaa2ba1b87dfe62c7e, origin: "s8v9_check.py on v9/relax", why: "connectivity / clash / link-level checks"}
+  val_chromatin_v9_measure: {path: "{data_root}/data/derived/chromatin/v9/relax/measure.json", md5: b15c51cc0cd6aed910bcddb447ef4524, origin: "s8v9_measure.py on v9/relax", why: "genome-wide chain statistics"}
+  val_chromatin_v9_nucstats: {path: "{data_root}/data/derived/chromatin_review_2026-12-05/wholenucleus/jurkat/stats.json", md5: 1738bfae3ae59210a0ed9dc2aa530dcd, origin: "wholenucleus/nucstats.py jurkat (model_stats definitions) on the relaxed v9 chromatin", why: "in-situ-comparable whole-nucleus statistics"}

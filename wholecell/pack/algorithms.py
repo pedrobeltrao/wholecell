@@ -170,6 +170,27 @@ def squeeze_jobs(scope, threshold, jl, jr, jn, placed, mass, is_label_volume):
     return sel
 
 
+def squeeze_guard(guard, jl, jr, placed_before, placed_after, mass, sel):
+    """pack.squeeze.guard (2026-12-03): keep the squeeze result of a tile? -> (keep, mass_before, mass_after) with the
+    tile's placed mass (sum over all its jobs of copies x library mass). none: always keep. mass: keep unless the tile's
+    placed mass decreased. mass_region: also every region of the squeezed jobs (sel) must keep its placed mass.
+    (The squeeze only accepts a round that raises the copy count; it can still lower the mass by evicting large species.)"""
+    m = np.asarray(mass, float)[jl]
+    pb = np.asarray(placed_before, float) * m; pa = np.asarray(placed_after, float) * m
+    mb, ma = float(pb.sum()), float(pa.sum())
+    if guard in (None, "none"):
+        return True, mb, ma
+    tol = 1e-9 * max(mb, 1.0)                            # float sums of the same integers in another order
+    keep = ma >= mb - tol
+    if keep and guard == "mass_region":
+        for r in np.unique(jr[np.asarray(sel, bool)]):
+            k = jr == r
+            if pa[k].sum() < pb[k].sum() - tol:
+                keep = False
+                break
+    return bool(keep), mb, ma
+
+
 # ------------------------------------------------------------------ P7 exclusion rules
 def _match(ids, libs, prefixes):
     ex = set(libs or []); pf = tuple(prefixes or [])

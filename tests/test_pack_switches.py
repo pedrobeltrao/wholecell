@@ -6,7 +6,7 @@
   presets (B1)   COMMON_DEFAULTS applied to unpinned cells; pins legacy_v7 / legacy_x5 / none; preset lists; benchmark
                  settings; the reproduction presets keep their effective pack: section (md5)
   algorithms     size-class rounds, pilot tile choice, binomial thinning, shell cap, budgets, squeeze job choice,
-                 exclusion tables (plain Python; small hand-made inputs)
+                 exclusion tables (plain Python; small hand-made inputs); squeeze mass guard (keep / revert decision)
   kernel         pack3d._in_exc numba == pure-Python reference; pack_tile on a synthetic 120 nm cytosol tile of the
                  testcell: empty switch arrays == explicit zero arrays (bit-identical), an exclusion zone covering the
                  tile keeps its species out, a per-region budget of 1 try places no more than the default
@@ -48,6 +48,45 @@ def test_switch_defaults():
             assert words in str(e), (bad, str(e))
         else:
             raise AssertionError(f"no error for {bad}")
+
+
+def test_squeeze_guard():
+    """pack.squeeze.guard (2026-12-03): the squeeze result of a tile is kept only if its placed mass does not decrease
+    (yeast nucleolus 215: more copies, less mass); default none (v10 / v9 / B1 presets unchanged); unified_v1 = mass"""
+    assert switches.load({}, ["cytosol"]).squeeze["guard"] == "none"
+    for p in switches.B1_BENCHMARK.values():
+        assert switches.load(p, ["cytosol"]).squeeze["guard"] == "none"
+    sq = switches.load(switches.effective({}, "unified_v1"), ["cytosol"]).squeeze
+    assert sq["guard"] == "mass" and sq["grid_nm"] == 3.0 and sq["skip_tile_fill"] == 0.98 and "max_s" not in sq
+    assert (sq["rounds"], sq["iterations"]) == (1, 60)        # fixed per-tile step budget (no wall-clock cap)
+    try:                                                    # the wall-clock cap is gone: an old key is rejected
+        switches.load({"squeeze": {"max_s": 600}})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("squeeze.max_s accepted")
+    assert sq["scope"] == "underfilled" and sq["threshold"] == 0.97 and (sq["rounds"], sq["iterations"]) == (1, 60)
+    assert switches.load({"squeeze": {"guard": None}}).squeeze["guard"] == "none"
+    try:
+        switches.load({"squeeze": {"guard": "mas"}})
+    except ValueError as e:
+        assert "did you mean 'mass'" in str(e), str(e)
+    else:
+        raise AssertionError("unknown guard accepted")
+    # jobs: lib 0 = 1000 kDa complex, lib 1 = 10 kDa protein; region 0 (nucleolus-like) and region 1
+    mass = np.array([1000.0, 10.0]); jl = np.array([0, 1, 1]); jr = np.array([0, 0, 1]); sel = np.array([True, True, True])
+    before = np.array([10, 100, 50])                     # 10000 + 1000 + 500 = 11500
+    evict = np.array([9, 150, 50])                       # +49 copies, 9000 + 1500 + 500 = 11000: less mass
+    ok, mb, ma = A.squeeze_guard("mass", jl, jr, before, evict, mass, sel)
+    assert not ok and (mb, ma) == (11500.0, 11000.0)
+    assert A.squeeze_guard("none", jl, jr, before, evict, mass, sel)[0]          # off: the copy-count rule alone
+    gain = np.array([10, 120, 50])                       # pure gain: kept by both guards
+    assert A.squeeze_guard("mass", jl, jr, before, gain, mass, sel)[0] and A.squeeze_guard("mass_region", jl, jr, before, gain, mass, sel)[0]
+    assert A.squeeze_guard("mass", jl, jr, before, before, mass, sel)[0]          # unchanged (no round kept): kept
+    shift = np.array([11, 100, 40])                      # tile mass up (+1000 - 100) but region 1 lost mass
+    assert A.squeeze_guard("mass", jl, jr, before, shift, mass, sel)[0]
+    assert not A.squeeze_guard("mass_region", jl, jr, before, shift, mass, sel)[0]
+    assert A.squeeze_guard("mass_region", jl, jr, before, shift, mass, np.array([True, True, False]))[0]   # region 1 not squeezed
 
 
 # ------------------------------------------------------------------ plain-Python algorithms
@@ -350,6 +389,12 @@ def test_squeeze():
                     np.zeros((0, 3)), np.zeros(0), cs, cs * 14, np.zeros(0, np.int64), np.zeros(0))
     assert keep.all(), f"{(~keep).sum()} squeezed molecules overlap or leave their region"
     print(f"  squeeze: RSA placed {placed.sum()}, after squeeze {pl2.sum()} of {jn.sum()}")
+    # pack.squeeze.grid_nm (relax_fine): the same squeeze result as relax
+    t3, p3_, q3, pl3 = S.squeeze_tile(np.random.default_rng(5), T["lo"], T["size"], 40.0, cell, T["so"], T["STC"], T["STR"],
+                                      T["BR"], reg.regmask(), jl, jr, jn, placed, types, pos, quat, vox_off, T["VOXP"], T["vox"],
+                                      np.zeros((0, 3)), np.zeros(0), np.ones(2, bool), 2, 30, 0.15, grid_nm=2.0)
+    assert np.array_equal(pl3, pl2) and np.array_equal(t3, t2) and np.allclose(p3_, p2, atol=1e-4)
+    print(f"  squeeze grid_nm 2: {pl3.sum()} copies (same as relax)")
 
 
 if __name__ == "__main__":

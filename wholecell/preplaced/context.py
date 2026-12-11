@@ -8,7 +8,7 @@ a cellgeom_v1 package with the core evaluator (Jurkat; every new cell). The yeas
   ctx.K        the evaluator's kernels (wholecell/preplaced/kern.py)
   ctx.lp       library pack of the types the builders place: ids, st_off, STC, STR, BR (the library's sphere trees,
                as the pack uses them: pack.shapes source library)
-  ctx.lib_path(id)   library npz of a species
+  ctx.lib_path(id)   library reference of a species (npz path or packed entry: open with wholecell.library.access.load)
   ctx.exp3     pools: one row per pack-table ingredient (lib_id = ing_id, region "all", expected = copies)
   ctx.seed(s)  integer seed of stream s (a string: wholecell.seeds stream of this build)
   ctx.obs      named obstacle sphere sets; context_params.obstacles adds frozen pre-placed layers (e.g. the
@@ -19,6 +19,9 @@ context_params:
   libs: [<species>, ...]                  types the builders may place (library pack order = type index)
   obstacles: [{name, npz, kinds: [..], kind_key: kind, obs: <obs name>, shape: tree|bounding}]   frozen instance layers
                                           as obstacles (bounding: one sphere of the library bounding radius per instance)
+  frozen_field_drops: [{npz, field, below_nm, why}]   rows of such a layer whose centre has package field < below_nm
+                                          are dropped (as drop_frozen_overlaps; e.g. the frozen cortical actin inside
+                                          the Golgi stack envelope golgi_env of a newer geometry)
 
 A builder that places instances at positions fixed by the geometry (core.npc_pores: the package pores) cannot move
 them away from a frozen layer; it drops the overlapping frozen instances instead (drop_frozen_overlaps: logged, left
@@ -56,17 +59,35 @@ class CoreCell:
 
 
 def library_manifest(bdir):
-    import pandas as pd
-    L = pd.read_csv(os.path.join(bdir, "library", "library_manifest.tsv"), sep="\t")
-    L = L[L.path.str.endswith(".npz")]
-    return dict(zip(L.species, L.path))
+    """{species: library reference} (library_manifest.tsv, or the packed library: wholecell.library.access)"""
+    from wholecell.library import access
+    return access.manifest(bdir)
+
+
+def _lload(r):
+    from wholecell.library import access
+    return access.load(r)
+
+
+def data_path(cfg, bdir, v):
+    """a data file named in the pre-placed config (builders' side files: lattice / channel / disome caches, which a
+    packed library does not hold next to its entries): 'repo:<rel>' (repository file), 'frozen:<name>/<file>' (a file
+    in a frozen input folder), else stage._resolve (build:, frozen:<name>, module:, bare frozen name, path)"""
+    if v.startswith("repo:"):
+        from wholecell.config import REPO
+        return os.path.join(REPO, v[5:])
+    if v.startswith("frozen:") and "/" in v:
+        name, _, rel = v[7:].partition("/")
+        return os.path.join(cfg.frozen(name), rel)
+    from wholecell.preplaced.stage import _resolve
+    return _resolve(cfg, bdir, v)
 
 
 def libpack(ids, LIB):
     """library pack (as yeast wc3d.build_libpack with the library's own sphere trees)"""
     st_off = [0]; C, R, BR = [], [], []
     for i in ids:
-        z = np.load(LIB[i])
+        z = _lload(LIB[i])
         c = z["st_c"].astype(np.float64); r = z["st_r"].astype(np.float64)
         C.append(c); R.append(r); st_off.append(st_off[-1] + len(r))
         BR.append(float((np.linalg.norm(c, axis=1) + r).max()))
@@ -208,8 +229,46 @@ def context(cfg, bdir, params):
     ctx.frozen_specs = list(params.get("obstacles") or [])
     ctx.frozen_paths = [_resolve(cfg, bdir, spec["npz"]) for spec in ctx.frozen_specs]
     ctx.frozen_drops = {}                   # frozen npz -> row indices dropped by builders (drop_frozen_overlaps)
+    why = _frozen_field_drops(ctx, params.get("frozen_field_drops") or [])
     _set_frozen_obs(ctx)
+    for k, p in enumerate(ctx.frozen_paths):              # record these drops as drop_frozen_overlaps does
+        if p in why:
+            z = np.load(p, allow_pickle=True)
+            spec = ctx.frozen_specs[k]
+            sel = np.isin(z[spec.get("kind_key", "kind")], spec["kinds"]) if spec.get("kinds") is not None else np.ones(len(z["types"]), bool)
+            nd = int(sel[ctx.frozen_drops[p]].sum())
+            if nd:
+                ctx.frozen_layers[k].update(dropped=nd, dropped_why=why[p])
     return ctx
+
+
+def _frozen_field_drops(ctx, entries):
+    """context_params.frozen_field_drops: [{npz: <frozen obstacle layer file>, field: <package field>, below_nm: d,
+    why}] = rows of a frozen layer whose centre lies where the package field is < d (inside / within d nm of a
+    structure the frozen layer predates, e.g. the Golgi stack envelope golgi_env of em_cell1_v9g). Same effect as
+    drop_frozen_overlaps: left out of the obstacle sets and of every frozen_subset export of that file (consumption
+    shrinks, the copies return to the pack). -> {frozen npz path: why}"""
+    from wholecell.preplaced.stage import _resolve
+    out = {}
+    cell = ctx.geom.cell
+    for d in entries:
+        p = _resolve(ctx.cfg, ctx.bdir, d["npz"])
+        if p not in ctx.frozen_paths:
+            raise ValueError(f"context_params.frozen_field_drops: {d['npz']} is not a frozen obstacle layer (context_params.obstacles)")
+        if not d.get("why"):
+            raise ValueError(f"context_params.frozen_field_drops {d['npz']}: `why` missing")
+        f = cell.manifest["fields"].get(d["field"])
+        if f is None or f.get("empty"):
+            raise ValueError(f"context_params.frozen_field_drops: package {cell.package_id} has no field {d['field']}")
+        P = np.asarray(np.load(p, allow_pickle=True)["pos"], np.float64)
+        lo = np.asarray(f["origin_nm"]); hi = lo + f["h_nm"] * f["brick"] * np.asarray(f["bricks"])
+        ii = np.nonzero(np.all((P >= lo) & (P <= hi), axis=1))[0]      # outside the field box: +clamp
+        v = cell.engine.field_points(P[ii], cell.G, f["slot"]) if len(ii) else np.zeros(0)
+        rows = ii[v < float(d["below_nm"])].astype(np.int64)
+        ctx.frozen_drops[p] = np.union1d(ctx.frozen_drops.get(p, np.zeros(0, np.int64)), rows).astype(np.int64)
+        out[p] = d["why"]
+        ctx.log(f"frozen {os.path.basename(p)}: {len(rows):,} rows with field {d['field']} < {d['below_nm']} nm dropped ({d['why']})")
+    return out
 
 
 def add_group(ctx, name, types, pos, quat, **extra):

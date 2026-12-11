@@ -44,6 +44,13 @@ def plan(cell: str, build_tag: str | None = None) -> dict:
     sp = lc.get("species")                              # species table written from this build's inventory: library waits for it
     out["library_inputs"] = ([sp.get("pack_table", "inventory/pack_table.tsv")] + ([sp["accs"]["table"]] if sp.get("accs") else [])
                              if lc.get("mode") == "build" and isinstance(sp, dict) else [])
+    if lc.get("mode") == "unified":                     # species table from this build's assembly output (species_table.py)
+        uc = lc.get("unified") or {}
+        out["library_nproc"] = int(uc.get("nproc", 16))
+        a = str(uc.get("assembly", "{build}/inventory/assembly"))
+        if not uc.get("species") and a.startswith("{build}/"):
+            a = a[len("{build}/"):]
+            out["library_inputs"] = [f"{a}/ingredients.csv", f"{a}/inventory_v0_complexed.tsv"]
     out["preplaced_modules"] = (cfg.get("preplaced") or {}).get("modules") or []
     ser = (cfg.get("preplaced") or {}).get("serial")
     out["preplaced_serial"] = {"out": ser.get("out", "preplaced/serial")} if ser else None

@@ -1,0 +1,45 @@
+# Next build (Jurkat v11), structure library preset unified_v1: library.mode unified (wholecell/library/unified_stage.py;
+# builder wholecell/library/unified.py; species table from this build's assembly output: wholecell/library/species_table.py).
+# Fragment of config/cells/jurkat_next.yaml (wholecell.config `fragments:`); was next_structures_unified_v1.yaml (jurkat).
+frozen_inputs:
+  nx_afdb_human_tar: {path: "{data_root}/data/inputs_cache/afdb_v6/UP000005640_9606_HUMAN_v6.tar", md5: 5bc6bf3812832ceb6fe8f7c9d64fd6be,
+                      why: "AlphaFold DB v6 human proteome (re-downloaded 2026-12-02; identical to the v10 tar)", kind: structures,
+                      licence: "AlphaFold DB CC BY 4.0"}
+  nx_afdb_human_tar_index: {path: "{data_root}/data/derived/afdb_human_tar_index.json", md5: dd08f3c8aed436b0ca593a368b9f3b7f,
+                            why: "accession -> (offset, size) of the F1 model (same tar md5)"}
+  nx_afdb_human_fragment_index: {path: "{data_root}/data/inputs_cache/afdb_v6/afdb_human_v6_fragment_index.json", md5: 63ebc6214a73057dbf96243fac0d5679,
+                                 why: "accession -> AFDB fragment models of proteins > 2,700 aa (stitched)"}
+  nx_uniprot_human_features: {path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_human_features_v2.tsv.gz",
+                              md5: fa4ef9dfbed6803721ae298532aa5a5d, version: "UniProt 2026_04 (REST stream proteome:UP000005640, 2026-12-03)",
+                              why: "signal / transit / propeptides, TRANSMEM, TOPO_DOM, INTRAMEM, subcellular location, sequence", kind: annotation}
+  nx_afdb_complex_models_2026_12_03:
+    path: "{data_root}/data/inputs_cache/afdb_complex_models_2026-12-03/models"
+    manifest: "{repo}/plugins/jurkat/data/library/afdb_complex_models_2026-12-03_manifest.tsv.gz"
+    md5: b040e0dc4a3238453fa2a11ed28c93d3
+    origin: "AFDB complex models fetched 2026-12-03: 921 from the AFDB website (fetch.py) + 102 homodimers the website does not
+      serve, from the EBI NVIDIA bulk shards (fetch_shards.py: 76 ok_shard + 26 cached); 1,023 files, md5 = the folder's manifest.tsv"
+    why: "AFDB homo/heterodimer models the unified assembly selects beyond lib_afdb_complex_models (no new predictions)"
+    kind: structures
+  nx_curated_v10_lib: {path: "{results_root}/jurkat/20261125-37dcd16-s20261115-v10/library/lib",
+                       why: "source of library.unified.templates (pre-placed templates that are not assembly species, e.g. MT lattice unit, F-actin; next_consumers_jurkat.yaml) and, for assembly outputs before rev. 2026-12-03 only, of curated:<id> rows (NUCLEOSOME, NPC, RIBO80S, CPX-6482)", kind: structures}
+library:
+  mode: unified
+  unified:
+    preset: unified_v1
+    assembly: "{build}/inventory/assembly"          # species table from the assembly output (species_table.py)
+    afdb_tar: nx_afdb_human_tar
+    afdb_tar_index: nx_afdb_human_tar_index
+    afdb_fragment_index: nx_afdb_human_fragment_index
+    features: nx_uniprot_human_features
+    afdb_complex_dirs: [lib_afdb_complex_models, nx_afdb_complex_models_2026_12_03]   # frozen inputs with md5 manifests (only listed files are read)
+    pdb_dir: lib_pdb_assemblies                     # shared append-only cache: md5 of every file read in species_ledger.tsv
+    sifts: inv_sifts
+    curated: nx_curated_v10_lib
+    orient: {NPC: ring_axis}            # the one orientation override (rows without an orient value; default auto)
+    # nucleosome (8GUK with its DNA I,J, machines.tsv keep_nucleic) stored in the frame of the v10 NUCLEOSOME entry (1KX5
+    # beads - mean), in which the 28M octamers of the frozen chromatin pre_chromatin_v8_rep5 are oriented: exact
+    # superposition of the entry's C-alphas on the reference file (8GUK C-alphas in that frame, by the 8GUK -> 1KX5 histone
+    # C-alpha superposition, chains A-H paired by name; libframe.make_frame_reference)
+    frames: {NUCLEOSOME: plugins/jurkat/preplaced/data/NUCLEOSOME_frame_reference.npz}
+    # NPC FG segments keep their blobs: Jurkat has no FG mesh (no_blobs is the yeast option)
+    nproc: 16

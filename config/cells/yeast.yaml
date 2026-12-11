@@ -554,8 +554,8 @@ pack:
     groups: [[npc, li_npc], [nuc, li_nuc], [poly, li_ribo], [act, li_actin], [tpm, li_tpm], [mt, null], [pat, null],
              [atp, li_atp], [eis, null], [cvt, null], [pol2, li_pol2], [nvj, li_nvj], [rvs, li_rvs], [coat, null],
              [mcc, null], [kt, null], [mcm, li_mcm], [orc, li_orc], [tf, null], [rnp, null], [kto, null], [spb, null],
-             [lm, null], [kap, null], [rpol, li_rpol], [r90, li_r90], [rnuc, li_nuc]]   # wc3d.PRE_GROUPS (order)
-    beads: [poly_link, mrna_pts, fg_pts, rdna_pts, prerrna_pts, mtdna_pts, pol2dna_pts, pol2rna_pts]   # wc3d.setup_shared RNA / DNA beads
+             [lm, null], [kap, null], [rpol, li_rpol], [r90, li_r90], [rnuc, li_nuc], [hho, li_hho]]   # wc3d.PRE_GROUPS (order)
+    beads: [poly_link, mrna_pts, fg_pts, rdna_pts, prerrna_pts, mtdna_pts, pol2dna_pts, pol2rna_pts, nucdna_pts]   # wc3d.setup_shared RNA / DNA beads (+ linker DNA, next build 2026-12-06)
     bead_radius_nm: 0.5        # wc3d.pack_one: bead obstacles of radius 0.5 nm
   # (requests: no thinning / organisation files: the pilot factors come from the pack step, the loadings from
   #  pack/organisation/network.npz)
@@ -693,6 +693,7 @@ export:
     orc: licensed_origins
     tf: chromatin_bound_proteins
     lm: chromatin_bound_proteins
+    hho: chromatin_bound_proteins
     kap: npc_transport_receptors
   cell_type: haploid yeast (BY4741), G1
   state: log phase, YPD

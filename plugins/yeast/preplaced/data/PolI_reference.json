@@ -1,0 +1,87 @@
+{
+ "file": "PolI_reference.npz",
+ "ref_structure": "4C3I",
+ "ref_residues": 3867,
+ "method": "vendored rdna.pol_frame (5M3F elongation complex on 4C2M, v9 engine library) carried 4C2M -> 4C3I by sequence-aligned C-alphas (identical aligned residues), trimmed Kabsch",
+ "protein_chains": [
+  {
+   "a": "A",
+   "b": "A",
+   "pairs": 1475
+  },
+  {
+   "a": "B",
+   "b": "B",
+   "pairs": 1169
+  },
+  {
+   "a": "C",
+   "b": "C",
+   "pairs": 303
+  },
+  {
+   "a": "E",
+   "b": "E",
+   "pairs": 212
+  },
+  {
+   "a": "G",
+   "b": "G",
+   "pairs": 190
+  },
+  {
+   "a": "N",
+   "b": "N",
+   "pairs": 130
+  },
+  {
+   "a": "H",
+   "b": "H",
+   "pairs": 131
+  },
+  {
+   "a": "I",
+   "b": "I",
+   "pairs": 124
+  },
+  {
+   "a": "M",
+   "b": "M",
+   "pairs": 105
+  },
+  {
+   "a": "K",
+   "b": "K",
+   "pairs": 101
+  },
+  {
+   "a": "F",
+   "b": "F",
+   "pairs": 100
+  },
+  {
+   "a": "J",
+   "b": "J",
+   "pairs": 69
+  },
+  {
+   "a": "D",
+   "b": "D",
+   "pairs": 57
+  },
+  {
+   "a": "L",
+   "b": "L",
+   "pairs": 44
+  }
+ ],
+ "ca_median_dev_nm": 0.061,
+ "ca_kept_fraction": 0.969,
+ "note": "DNA axis point c_dna / direction u_dna (downstream) and RNA exit point e_exit / direction d_exit in the reference structure's coordinates (nm); ref_* = C-alphas of the library entry built from it by (UniProt accession, residue number). Mapped into the entry frame in the build (polymerase_frame).",
+ "inputs": {
+  "v9_frame": "/tmp/claude-546998/-cluster-work-beltrao-pbeltrao-agentic-ai-workspaces-virtualcell/35ede9ee-edc3-4f78-8977-744fb92e2117/scratchpad/PolI_v9frame.npz",
+  "cif_from": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/4C2M-assembly1.cif.gz",
+  "cif_to": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/inputs_cache/yeast_pdb_assemblies_2026-12-03/assemblies/4C3I-assembly1.cif.gz",
+  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/library_v5/yeast/library/packed/library"
+ }
+}

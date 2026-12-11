@@ -90,13 +90,23 @@ def uniprot_reviewed_genes(ctx, spec):
     Columns: Entry, Reviewed, Gene Names (primary), Mass. Origin: plugins/jurkat/inventory/inventory_v0.py::_uniprot."""
     up = pd.read_csv(ctx.resolve(spec["path"]), sep="\t")
     up = up[up.Reviewed == "reviewed"].rename(columns={"Gene Names (primary)": "gene"})
-    up = up.dropna(subset=["gene"]).drop_duplicates("gene")
+    up = up.dropna(subset=["gene"])
+    alt = None
+    if spec.get("alt_accessions"):                  # next build (2026-12-03): the other reviewed entries of a gene name
+        d = up.assign(g1=up.gene.str.split("; ").str[0])    # (e.g. RPL36 Q9Y3U8 behind the alt-ORF entry C0HME6); a
+        d = d[d.g1.duplicated(keep="first")]        # source that measures one of them picks it (maxquant_protein_groups)
+        alt = {}
+        for g, a, m in zip(d.g1, d.Entry, d.Mass):
+            alt.setdefault(g, {})[a] = float(m)
+    up = up.drop_duplicates("gene")
     up["gene"] = up.gene.str.split("; ").str[0]
     up = up.drop_duplicates("gene").set_index("gene")
     out = pd.DataFrame(index=up.index)
     out["uniprot"] = up.Entry
     out["mass_da"] = up.Mass.astype(float)
     out["gene_name"] = up.index
+    if alt is not None:
+        out.attrs["alt_accessions"] = alt
     return out
 
 
@@ -179,11 +189,19 @@ def maxquant_protein_groups(ctx, spec, ann):
     g = pd.read_csv(ctx.resolve(spec["path"]), sep="\t")
     cols = spec.get("sample_columns") or [c for c in g.columns if spec["sample_match"] in c]
     acc2gene = dict(zip(ann.uniprot, ann.index))
+    alt = ann.attrs.get("alt_accessions") or {}
+    alt_of = {a: g for g, d in alt.items() for a in d if g in ann.index}
+    hit = {}
     rows = []
     for ids, vals in zip(g[spec.get("id_column", "Majority.protein.IDs")], g[cols].apply(pd.to_numeric, errors="coerce").values):
         if np.all(np.isnan(vals)) or np.nansum(vals) <= 0:
             continue
-        gs = list(dict.fromkeys(acc2gene[a.split("-")[0]] for a in str(ids).split(";") if a.split("-")[0] in acc2gene))
+        for a in str(ids).split(";"):               # alt accessions (annotation alt_accessions): the measured entry
+            a = a.split("-")[0]
+            if a in alt_of and a not in acc2gene:
+                hit.setdefault(alt_of[a], a)
+        m = dict(acc2gene, **{a: alt_of[a] for a in alt_of}) if alt_of else acc2gene
+        gs = list(dict.fromkeys(m[a.split("-")[0]] for a in str(ids).split(";") if a.split("-")[0] in m))
         if not gs:
             continue
         fam = _split_group(gs, spec.get("group_split"))
@@ -192,6 +210,12 @@ def maxquant_protein_groups(ctx, spec, ann):
     P = pd.DataFrame(rows, columns=["gene"] + cols).groupby("gene").sum(min_count=1)
     v, nrep = _aggregate(P, spec.get("aggregate", "median_detected"))
     v = v[v > 0]
+    for gname, a in sorted(hit.items()):             # the gene's accession / mass = the measured entry
+        if not any(x.split("-")[0] == ann.at[gname, "uniprot"] for ids in g[spec.get("id_column", "Majority.protein.IDs")]
+                   for x in str(ids).split(";")):
+            ann.at[gname, "uniprot"] = a
+            ann.at[gname, "mass_da"] = alt[gname][a]
+            ctx.say(f"source {spec['id']}: {gname} -> measured entry {a} (alt_accessions)")
     ctx.say(f"source {spec['id']}: protein groups mapped: {len(rows)} genes: {len(v)}")
     return v, nrep
 

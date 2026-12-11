@@ -19,7 +19,8 @@
            selected volume) and membrane areas (meas_h_nm marching cubes per membrane SDF)    -> tiles.parquet
   organisation  (pack.organisation on) STRING network profiles, field loadings and partner CSR
            -> organisation/{network.npz, partners.npz, network.json}
-  counts   expected copies per (tile, library, region): pack-table copies minus pre-pass consumption, mapped to regions
+  counts   expected copies per (tile, library, region): pack-table copies minus pre-pass consumption (rounded to integers
+           unless pack.requests.round_species is false), mapped to regions
            (pack.region_map + mapping rules, area factors, open-face scaling) and split over tiles by a multinomial
            proportional to the tile measure (seed stream pack.counts)                 -> counts.npz, libs.json
   index    pre-pass instances and RNA beads bucketed per tile (index drops applied) -> preplaced_*.npy, mrna_*.npy
@@ -58,7 +59,8 @@ class P:
         self.MESH_H = float(pc.get("mesh_h_nm", 8.0))
         self.MEAS_H = float(pc.get("meas_h_nm", 8.0))
         self.MEAS_VOX = float(pc.get("meas_vox_nm", self.MEAS_H))     # voxel size of the tile volume measures
-        self.HALO = float(pc.get("halo_nm", 40.0))
+        h = pc.get("halo_nm", 40.0)                     # 'library': largest bounding radius of the packed types + 1 nm
+        self.HALO = None if h == "library" else float(h)  # (set by the pack step from the library trees)
         self.KEEP_F = float(pc.get("tile_keep_half_diag_f", 0.87))
         self.MAX_TRIES = int(pc.get("max_tries", 200))
         self.GIVE_UP = int(pc.get("give_up", 25))
@@ -79,12 +81,10 @@ class P:
         return self.kw.get("pack_table") or self.pc.get("dev_pack_table") or os.path.join(self.bdir, "inventory", "pack_table.tsv")
 
     def library(self):
-        """{species: npz path} from <bdir>/library/library_manifest.tsv (npz entries only)"""
-        import pandas as pd
-        f = os.path.join(self.bdir, "library", "library_manifest.tsv")
-        L = pd.read_csv(f, sep="\t")
-        L = L[L.path.str.endswith(".npz")]
-        return dict(zip(L.species, L.path))
+        """{species: library reference} (wholecell.library.access): <bdir>/library/library_manifest.tsv (npz entries
+        only), or the packed library of a unified build (library/packed/); open a reference with access.load"""
+        from wholecell.library import access
+        return access.manifest(self.bdir)
 
     def preplaced(self):
         f = os.path.join(self.bdir, "preplaced", "preplaced_manifest.json")
@@ -312,14 +312,14 @@ def _decompose(p, I, LIB, led, log=print):
     I = I.copy()
     for parent, grp in D.groupby("parent", sort=False):
         ii = I.index[I.ing_id == parent]
-        if not len(ii) or int(I.at[ii[0], "copies"]) <= 0 or parent in LIB:
+        if not len(ii) or I.at[ii[0], "copies"] <= 0 or parent in LIB:
             continue
-        i = ii[0]; C = int(I.at[i, "copies"]); w = json.loads(I.at[i, "comp_weights"])
+        i = ii[0]; C = I.at[i, "copies"]; w = json.loads(I.at[i, "comp_weights"])     # int, or float (round_species off)
         for r in grp.itertuples():
             add = C * int(r.n)
             jj = I.index[I.ing_id == r.subunit]
             if len(jj):
-                j = jj[0]; c0 = int(I.at[j, "copies"]); w0 = json.loads(I.at[j, "comp_weights"])
+                j = jj[0]; c0 = I.at[j, "copies"]; w0 = json.loads(I.at[j, "comp_weights"])
                 keys = list(dict.fromkeys(list(w0) + list(w)))
                 I.at[j, "comp_weights"] = json.dumps({k: (c0 * w0.get(k, 0.0) + add * w.get(k, 0.0)) / (c0 + add) for k in keys})
                 I.at[j, "copies"] = c0 + add
@@ -357,7 +357,7 @@ def _index_returns(p, I, led, log=print):
         ii = I.index[I.ing_id == tgt]
         if not len(ii):
             raise ValueError(f"pack.index_drops {r.name}: return_to_pool target {tgt} is not a pack-table species")
-        I.at[ii[0], "copies"] = int(I.at[ii[0], "copies"]) + int(r.n)
+        I.at[ii[0], "copies"] = I.at[ii[0], "copies"] + int(r.n)
         led.add("index_drop_returned", tgt, r.n, I.at[ii[0], "mass_da"], True, f"{r.name}: {r.reason} (returned to the pool)")
         log(f"  {tgt}: {int(r.n):,} copies of index drop '{r.name}' ({r.lib}) returned to the pool", flush=True)
     return I
@@ -426,7 +426,15 @@ def step_counts(cfg, bdir, kw):
         I.at[i, "comp_weights"] = json.dumps(nw)
         print(f"  {k}: {c_:,} pre-pass copies taken from key '{key}' ({C_ * w[key] - c_:,.0f} left there)", flush=True)
     total_pg = float((I.copies * I.mass_da).sum() / AVOGADRO * 1e12)
-    I["copies"] = (I.copies - I.ing_id.map(consumed).fillna(0)).clip(lower=0).round().astype(np.int64)
+    I["copies"] = (I.copies - I.ing_id.map(consumed).fillna(0)).clip(lower=0)
+    # pack.requests.round_species (default true = v7 / v10): species copies rounded to integers here, before the
+    # stochastic rounding of each (species, region) share below. False (preset unified_v1: the float pool table of the
+    # unified assembly): no rounding here, one stochastic rounding per (species, region) only.
+    round_species = bool((p.pc.get("requests") or {}).get("round_species", True))
+    if round_species:
+        I["copies"] = I.copies.round().astype(np.int64)
+    else:
+        I["copies"] = I.copies.astype(np.float64)
     LIB = p.library()
     led = CopyLedger(p)
     I = _index_returns(p, I, led)
@@ -440,7 +448,7 @@ def step_counts(cfg, bdir, kw):
             led.add("no_structure", r.ing_id, r.copies, r.mass_da, bool(why), why or "no library entry (see library/species_ledger.tsv)")
         I = I[I.ing_id.isin(set(LIB)) & (I.copies > 0)].reset_index(drop=True)
     ledger = led.write(total_pg)
-    memb = np.array([("membrane" in np.load(LIB[i]).files) for i in I.ing_id])
+    memb = np.array([("membrane" in _lload(LIB[i]).files) for i in I.ing_id])
     cvol = {r: float(M[r].sum()) for r, _ in VOL_REG}
     carea = {m: float(M["mem_" + m].sum()) for m, _ in MEM_REG}
     fac = _area_factors(p, g, carea)
@@ -656,6 +664,25 @@ def _index_outside(p, libs, T_, keep):
     _atomic(p.path("index_drops.tsv"), lambda tmp: D.to_csv(tmp, sep="\t", index=False))
 
 
+def _bead_tile_ids(pts, lo0, TILE, M, chunk=50_000_000):
+    """_tile_ids(floor((pts - lo0) / TILE)) in row chunks (same float64 arithmetic, identical result): the linker DNA
+    beads of the chromatin v9 (2026-12-07, ~0.7 G points) would otherwise need ~60 GB of float64 / int64 temporaries"""
+    out = np.empty(len(pts), np.int64)
+    for a in range(0, len(pts), chunk):
+        out[a:a + chunk] = _tile_ids(np.floor((pts[a:a + chunk] - lo0) / TILE).astype(np.int64), M)
+    return out
+
+
+def _sorted_beads(pts, tid):
+    """beads inside a tile, sorted by tile (stable), and the per-tile offsets; as pts[k][o] with fewer copies"""
+    k = tid >= 0
+    pk = pts[k] if not k.all() else pts
+    tk = tid[k] if not k.all() else tid
+    del k
+    o = np.argsort(tk, kind="stable")
+    return pk[o], tk[o]
+
+
 def _tile_ids(tij, M):
     dims = M[["ti", "tj", "tk"]].values.max(0) + 2
     lut = -np.ones(dims, np.int64); lut[M.ti, M.tj, M.tk] = np.arange(len(M))
@@ -786,21 +813,28 @@ def step_index(cfg, bdir, kw):
             assert abs(float(zx["bead_radius"]) - float(z["bead_radius"])) < 1e-6, "bead radii differ"
             if bx.get("drop_npy"):
                 kx[np.load(bx["drop_npy"])] = False
-            pts = np.concatenate([pts, px[kx]]); print(f"extra RNA beads {bx['name']}: {int(kx.sum()):,}", flush=True)
-        tid = _tile_ids(np.floor((pts - lo0) / TILE).astype(np.int64), M)
-        k = tid >= 0; o = np.argsort(tid[k], kind="stable")
-        _npy_save(p.path("mrna_pts.npy"), pts[k][o].astype(np.float32))
-        _npy_save(p.path("mrna_off.npy"), np.searchsorted(tid[k][o], np.arange(len(M) + 1)))
+            px = px[kx] if not kx.all() else px
+            pts = np.concatenate([pts, px]); del px, zx; print(f"extra RNA beads {bx['name']}: {int(kx.sum()):,}", flush=True)
+        tid = _bead_tile_ids(pts, lo0, TILE, M)
+        ps_, ts_ = _sorted_beads(pts, tid); del pts, tid
+        _npy_save(p.path("mrna_pts.npy"), ps_.astype(np.float32, copy=False))
+        _npy_save(p.path("mrna_off.npy"), np.searchsorted(ts_, np.arange(len(M) + 1)))
         _json_save(p.path("mrna_meta.json"), dict(bead_radius=float(z["bead_radius"])))
-        print(f"RNA beads indexed: {int(k.sum()):,}", flush=True)
+        print(f"RNA beads indexed: {len(ts_):,}", flush=True)
 
 
 # ------------------------------------------------------------------ packing
+def _lload(r):
+    """a library reference of P.library(): np.load of a per-file npz, or the packed entry (wholecell.library.access)"""
+    from wholecell.library import access
+    return access.load(r)
+
+
 def _tree(i, LIB, shapes=None):
     """collision sphere tree (centres, radii) of species i: the library's own tree, or its packing shape (pack.shapes)"""
     if shapes is not None and i in shapes:
         return shapes[i]
-    z = np.load(LIB[i])
+    z = _lload(LIB[i])
     return z["st_c"].astype(np.float64), z["st_r"].astype(np.float64)
 
 
@@ -862,7 +896,8 @@ def _shapes(p, sw, ids):
     z = np.load(f, allow_pickle=True)
     pos = {str(i): k for k, i in enumerate(z["ids"])}
     off, C, R, sig = z["off"], z["C"], z["R"], z["sig"]
-    man = pd.read_csv(os.path.join(p.bdir, "library", "library_manifest.tsv"), sep="\t")
+    mf = os.path.join(p.bdir, "library", "library_manifest.tsv")
+    man = pd.read_csv(mf, sep="\t") if os.path.exists(mf) else pd.DataFrame(columns=["species"])   # packed library: no md5
     md5 = dict(zip(man.species, man.md5)) if "md5" in man.columns else {}
     LIB, d = _shapes_library(p, sw)
     if d:                                  # the files the trees were made from (and the packer reads): the manifest md5
@@ -873,7 +908,7 @@ def _shapes(p, sw, ids):
         if k is None:
             if i not in LIB:
                 missing.append(i); continue
-            with np.load(LIB[i]) as zz:
+            with _lload(LIB[i]) as zz:
                 (missing if ("beads" in zz.files and len(zz["beads"])) else nolib).append(i)
             continue
         if i in LIB:
@@ -1073,17 +1108,35 @@ def _pack_tile(ti):
     if last and (not pilot or sw.thinning["pilot_squeeze"]) and sw.squeeze["scope"] != "none" and len(jl) and not overflow:
         from .algorithms import squeeze_jobs
         sel = squeeze_jobs(sw.squeeze["scope"], float(sw.squeeze["threshold"]), jl, jr, jn, placed, _S["mass"], reg.pack_class == 2)
+        stf = float(sw.squeeze.get("skip_tile_fill", 0.0))
+        if stf > 0 and sel.any():                        # pack.squeeze.skip_tile_fill: tile already filled by mass
+            m_ = _S["mass"][jl]; need_ = float((jn * m_).sum())
+            if need_ > 0 and float((placed * m_).sum()) / need_ >= stf:
+                sel[:] = False
         if sel.any():
             from .squeeze import squeeze_tile
-            before = int(placed.sum())
+            before = int(placed.sum()); t_sq = time.time()
+            pre = (types, pos, quat, placed)                 # squeeze_tile works on copies: the pre-squeeze state stays valid
             types, pos, quat, placed = squeeze_tile(_S["seed_rng"]("pack.thinning.squeeze" if pilot else "pack.squeeze", int(ti)),
                                                     lo, TILE, HALO, cell,
                                                     _S["so"], _S["STC"], _S["STR"], _S["BR"], reg.regmask(), jl, jr, jn, placed,
                                                     types, pos, quat, np.array(vox_off, np.int64), VOXP, VOX, OCx, ORx, sel,
                                                     int(sw.squeeze["rounds"]), int(sw.squeeze["iterations"]),
                                                     float(sw.squeeze["insert_frac"]), EXC, _S["EXC_TYPE"], args=kargs,
-                                                    band=_S["band"])
+                                                    band=_S["band"], grid_nm=float(sw.squeeze.get("grid_nm", 0.0)))
+            guard = sw.squeeze.get("guard", "none")
+            gtxt = ""
+            if guard != "none":                              # pack.squeeze.guard: placed mass must not decrease
+                from .algorithms import squeeze_guard
+                after = int(placed.sum())
+                ok, mb, ma = squeeze_guard(guard, jl, jr, pre[3], placed, _S["mass"], sel)
+                if not ok:
+                    types, pos, quat, placed = pre
+                need_ = float((jn * _S["mass"][jl]).sum()) or 1.0
+                gtxt = (f"; guard {guard}: copies {before} -> {after}, mass {mb / 1e6:.1f} -> {ma / 1e6:.1f} MDa "
+                        f"({100 * mb / need_:.2f}% -> {100 * ma / need_:.2f}%), {'kept' if ok else 'reverted'}")
             n_new += int(placed.sum()) - before
+            print(f"squeeze tile {ti}: {int(sel.sum())} jobs, +{int(placed.sum()) - before} copies, {time.time() - t_sq:.0f}s{gtxt}", flush=True)
     if not reg.identity:                                 # tile files hold config region ids
         jr = reg.c_of[jr]
     if last:
@@ -1250,6 +1303,15 @@ def step_pack(cfg, bdir, kw):
     p, g, reg = _setup(cfg, bdir, kw)
     reg.require_core_packer("the core pack step")
     sw = switches.load(p.pc, reg.RNAMES)
+    subset = p.pc.get("subset")                          # small test builds: pack.subset {tiles: [i, ...]} | {box: [x0, y0, z0, x1, y1, z1]}
+    if subset and not (kw.get("tiles") or kw.get("box")):
+        if subset.get("tiles"):
+            kw["tiles"] = ",".join(str(int(t)) for t in subset["tiles"])
+        else:
+            kw["box"] = ",".join(str(float(x)) for x in subset["box"])
+        print(f"pack.subset (test build): {subset}", flush=True)
+    else:
+        subset = None
     if not reg.identity:
         print(f"region table in config order ({len(reg.RNAMES)} ids); kernel order: {reg.KNAMES}", flush=True)
     M = pd.read_parquet(p.path("tiles.parquet")); meta = json.load(open(p.path("tiles_meta.json")))
@@ -1262,6 +1324,11 @@ def step_pack(cfg, bdir, kw):
     so, STC, STR, BR = _libpack(L, LIB, shapes)
     pso, pSTC, pSTR, pBR = _libpack(pl, LIB, shapes)
     cz = np.load(p.path("counts.npz"))
+    if p.HALO is None:                                    # pack.halo_nm library: largest bounding radius of the requested types + 1 nm
+        req = np.unique(cz["lib"][cz["n"] > 0]).astype(np.int64)
+        p.HALO = float(BR[req].max()) + 1.0 if len(req) else 1.0
+        print(f"halo {p.HALO:.2f} nm = largest bounding radius of the {len(req)} requested types "
+              f"({L[int(req[np.argmax(BR[req])])] if len(req) else '-'}) + 1 nm", flush=True)
     Tij = M[["ti", "tj", "tk"]].values
     from .regions import qflat
     if not p.LUMEN_ALIGN:
@@ -1331,11 +1398,15 @@ def step_pack(cfg, bdir, kw):
         if n_rounds > 1:
             print(f"round {rnd} done: placed {r_plc:,}/{r_inst:,}, {time.time() - T0:.0f}s since the start", flush=True)
     log.close()
-    if kw.get("tiles") is None and kw.get("box") is None and kw.get("phases") in (None, ""):
+    if subset:                                           # test build: the subset is the whole pack
+        _json_save(p.path("pack_done.json"), dict(tiles=int(len(sel)), subset=[int(t) for t in sel], halo_nm=p.HALO,
+                                                  finished=time.strftime("%Y-%m-%dT%H:%M:%S"), switches=sw.as_dict()))
+    elif kw.get("tiles") is None and kw.get("box") is None and kw.get("phases") in (None, ""):
         missing = [i for i in range(len(M)) if not os.path.exists(p.path("tiles", f"{i}.npz"))]
         if missing:
             raise RuntimeError(f"{len(missing)} tiles missing after the pack (first {missing[:5]})")
-        done = dict(tiles=len(M), finished=time.strftime("%Y-%m-%dT%H:%M:%S"))
+        done = dict(tiles=len(M), finished=time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    **({"halo_nm": p.HALO} if p.pc.get("halo_nm") == "library" else {}))
         if not sw.legacy:
             done["switches"] = sw.as_dict()
         _json_save(p.path("pack_done.json"), done)

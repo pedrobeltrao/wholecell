@@ -1,0 +1,77 @@
+{
+ "file": "PolII_reference.npz",
+ "ref_structure": "1WCM",
+ "ref_residues": 3902,
+ "method": "vendored rdna.pol_frame (5M3F elongation complex on 4C2M, v9 engine library) carried 4C2M -> 1WCM by sequence-aligned C-alphas (identical aligned residues), trimmed Kabsch",
+ "protein_chains": [
+  {
+   "a": "A",
+   "b": "A",
+   "pairs": 1416
+  },
+  {
+   "a": "B",
+   "b": "B",
+   "pairs": 1097
+  },
+  {
+   "a": "C",
+   "b": "C",
+   "pairs": 266
+  },
+  {
+   "a": "E",
+   "b": "E",
+   "pairs": 214
+  },
+  {
+   "a": "D",
+   "b": "D",
+   "pairs": 177
+  },
+  {
+   "a": "G",
+   "b": "G",
+   "pairs": 171
+  },
+  {
+   "a": "H",
+   "b": "H",
+   "pairs": 133
+  },
+  {
+   "a": "I",
+   "b": "I",
+   "pairs": 119
+  },
+  {
+   "a": "K",
+   "b": "K",
+   "pairs": 114
+  },
+  {
+   "a": "F",
+   "b": "F",
+   "pairs": 84
+  },
+  {
+   "a": "J",
+   "b": "J",
+   "pairs": 65
+  },
+  {
+   "a": "L",
+   "b": "L",
+   "pairs": 46
+  }
+ ],
+ "ca_median_dev_nm": 0.0,
+ "ca_kept_fraction": 1.0,
+ "note": "DNA axis point c_dna / direction u_dna (downstream) and RNA exit point e_exit / direction d_exit in the reference structure's coordinates (nm); ref_* = C-alphas of the library entry built from it by (UniProt accession, residue number). Mapped into the entry frame in the build (polymerase_frame).",
+ "inputs": {
+  "v9_frame": "/tmp/claude-546998/-cluster-work-beltrao-pbeltrao-agentic-ai-workspaces-virtualcell/35ede9ee-edc3-4f78-8977-744fb92e2117/scratchpad/PolII_v9frame.npz",
+  "cif_from": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/1WCM-assembly1.cif.gz",
+  "cif_to": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/1WCM-assembly1.cif.gz",
+  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/library_v5/yeast/library/packed/library"
+ }
+}

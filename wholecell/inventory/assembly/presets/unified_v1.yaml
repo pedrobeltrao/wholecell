@@ -1,0 +1,80 @@
+# Assembly preset unified_v1 (next build, 2026-12-03; PLANNING_NOTES "2026-12-02 PLAN revision: unified rules" part A,
+# "2026-12-03 DECISIONS" and the simplified fix plan approved by Pedro 2026-12-03): ONE rule set for Jurkat and yeast on the
+# unified pool model (wholecell/inventory/assembly/unified.py). Cell data (machine PDB list, paralog families, shared subunits,
+# compartment keep list) comes from inventory.params.assembly_unified.{inputs, data}; cell plugin steps are inserted by the
+# cell's `steps` override (core steps keep this relative order). Old presets (legacy_v7, legacy_x5, x5_secms) are unchanged
+# and still reproduce v10 / v9.
+pools: unified
+steps: [machines_geometry, machines, complex_portal, homo_oligomers, heterodimers]
+secms: {source_id: null, condition: null, replicate: null}    # SEC-MS run feeding the shares / pair evidence
+
+trust:                           # measured = inventory copies > 0 and none of these copies-table rule-id prefixes
+  untrusted_rule_prefixes: [impute., absent., missing., adjust.v8.copy_fixes]   # imputed / zero / override
+  not_expressed_rule_prefixes: [absent., missing.]      # expressed = copies > 0 and none of these (zero / off = 0 copies)
+  unmeasured_encoded_in: [Mitochondrion]   # Pedro 2026-12-03 (v6): proteins of the mitochondrial genome (UniProt 'Encoded in',
+                                           # inputs.encoded_in) are unmeasured (raised, never left out) and expressed
+
+copies_rule:                     # Pedro 2026-12-03: an assembly is built only if every subunit is expressed; copies = median
+                                 # over the MEASURED subunits of free / stoich (>= 2 measured subunit types for a heteromeric
+                                 # assembly); a measured subunit > outlier_ratio below it is left out (ledger 'exclude'); the
+                                 # others below it and the unmeasured ones are raised to it (ledger 'raise', rules median_rule /
+                                 # untrusted_subunit); the excess stays free.
+  outlier_ratio: 4.0
+  outlier_min_measured: 3        # Pedro 2026-12-03 (v6): the median + 4x rule needs >= 3 measured subunit types; with 2, copies =
+                                 # the smaller (limiting partner), nothing left out (e.g. LAT1-4F2 at SLC7A5 copies)
+  required_subunits: [CD247]     # obligate subunits raised to the median instead of left out (Pedro 2026-12-03): CD3 zeta is
+                                 # required for surface TCR-CD3 (Sussman 1988; Call 2002); 16 kDa, likely under-detected by MS
+
+compartment_check:               # A8: one class check for every assembly (machines, complexes, dimers; oligomers trivially)
+  classes: {mito: [mitochondrion, mito_matrix, mito_IMS],
+            cyto: [cytosol, nucleus, nucleoplasm, nucleolus, cytoskeleton, unassigned, plasma_membrane]}
+  min_share: 0.5                 # class = the one holding > 0.5 of a soluble subunit's weights (Jurkat v4.h rule)
+  min_class_mass_frac: 0.2       # two incompatible classes reject an assembly when each holds >= 0.2 of its classified
+                                 # subunit mass or >= half of its classified subunit types (pairs: subunit by subunit)
+  signal_peptide: lumen          # soluble subunits with a UniProt signal peptide; transmembrane subunits not checked
+  incompatible: [[lumen, cyto], [lumen, mito], [mito, cyto]]
+  keep: []                       # cell data: pairs / assembly ids exempted (evidence in the cell config)
+
+af_quality:                      # one AFDB gate (B2): AFDB flag (max ipSAE >= 0.6 and max pDockQ2 >= 0.23) + ipTM >= 0.5
+  ipsae_min: 0.6                 # (= the Jurkat passes_quality_threshold column; the yeast candidates + their ipTM >= 0.5)
+  pdockq2_min: 0.23
+  iptm_min: 0.5                  # annotated dimers (PDB state 2): ipTM >= 0.5 only
+
+complex_portal:                  # no skip rule (Pedro 2026-12-03 v7): in copies x mass order, each complex takes the subunit
+                                 # copies still free (copies rule on the remaining pool); overlapping variants share the pools
+  ing_id: cpx_name               # cpx_name: CPX_<n>_<name> (yeast layout) | cpx: the Complex Portal id (Jurkat layout)
+  min_copies: 1.0
+  require_orientable_tm: true    # membrane assemblies must orient (structure hook; no hook = accepted, decided later)
+  structure:                     # two-protein 1:1 complexes -> AFDB if it passes; else the best PDB entry (SIFTS + local
+                                 # assembly1 files + wwPDB resolu.idx): entries covering >= min_coverage of the complex mass,
+                                 # SIFTS residue pre-filter, ranked by mass covered then resolution, the best verify_top built
+                                 # (unified.pdb_species: stoichiometry = built chains / GCD) and the first passing chosen
+    builder: null                # structure hook deciding membrane orientability (core_structures)
+    candidates: 40
+    min_coverage: 0.5            # Pedro 2026-12-03: best entry covering >= 50% of the complex mass; the covered subunits
+                                 # are the complex, the uncovered ones stay free for the later steps
+    min_residue_coverage: 0.6    # of the covered subunits (built residues / protein length)
+    min_tm_coverage: 0.5         # Pedro 2026-12-04 (v8): an entry with TM proteins needs >= 50% of their UniProt TRANSMEM residues
+                                 # resolved (built chains); else the next candidate, as the mass rule (no TM grafting)
+    max_residues: 60000
+    verify_top: 4
+
+homo_oligomers:                  # ONE state rule for both cells: pdb_consensus over the own chains of single-protein entries
+  min_free_copies: 20
+  max_frac_in_assemblies: 0.5
+  min_oligomers: 1.0
+  builder: null
+  pdb_consensus: {min_chain_coverage: 0.5, max_entries: 8, min_chain_residues: 30, min_support_frac: 0.5,
+                  large_state: 4, large_state_min_support: 2}
+  share: {source: secms_midpoint, k_by_state: [[3, 2], [5, 3], [null, 4]], default: 0.5, value: null, apex_ratio: [0.4, 2.5],
+          apex_check_min_k: 4, apex_check_min_frac: 0.2, apex_k: 2, apex_check_side: below}
+  af_share: {source: secms_midpoint, k: 2, default: 0.3, value: null}
+
+heterodimers:                    # the same evidence for both cells (Complex Portal pairs, SEC co-elution, STRING)
+  evidence: {sec_r_min: 0.6, string_min: 700, string_id: {column: STRING, prefix: ""}}
+  min_pool: 20
+  min_copies: 1.0
+  native_histone_pairs: ["H2A+H2B", "H3+H4", "H2A.Z+H2B", "CenH3+H4"]
+  paralog_filter: {needs_evidence: true, k3: 0.30}
+  bound_fraction_by_evidence: {complex_portal: 1.0, other: 0.5}
+  builder: null

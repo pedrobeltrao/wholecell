@@ -1,0 +1,129 @@
+# Next build (2026-12-03), plan part A: the yeast assembly on the unified preset (wholecell/inventory/assembly/unified.py).
+# Config FRAGMENT, not used by any build yet. To try it:
+#     wholecell.config.load("yeast", overrides=yaml.safe_load(open("config/fragments/next_assembly_yeast.yaml")))
+# Standalone check on the v9 inputs: scripts/dev/next_assembly_run.py yeast <out>.
+# Merge notes: the yeast structure hook (yeast_structures, vendored engine) is still called for the decisions it makes
+# (membrane orientability of complexes / dimers / oligomers; library entries of the plugin machines); the pack table
+# builder assembly.unified replaces yeast.x5_ingredients (struct_src per row, B4).
+frozen_inputs:
+  nx_yeast_afdb_homodimers: {path: "{yeast_root}/inputs/afdb_yeast_dimers/homodimers",     # = next/wiring next_structures_yeast.yaml
+                             manifest: "{repo}/plugins/yeast/data/library/afdb_homodimers_manifest.tsv.gz", md5: 0735e0cfd02eb4be3ed02137af4c2841,
+                             origin: "yeast_afdb_dimers (manifest_afdb_dimers.tsv of wholecell_frozen/yeast_x5, re-written as file/md5/bytes)",
+                             why: "AFDB yeast homodimer models (650)", kind: structures}
+  nx_yeast_afdb_heterodimers: {path: "{yeast_root}/inputs/afdb_yeast_dimers/heterodimers",
+                               manifest: "{repo}/plugins/yeast/data/library/afdb_heterodimers_manifest.tsv.gz", md5: 886a4fdfba5b5903352ce175ebb17fb0,
+                               origin: "as nx_yeast_afdb_homodimers", why: "AFDB yeast heterodimer models (1,252)", kind: structures}
+  next_uniprot_encoded_in_yeast:
+    path: "{data_root}/data/inputs_cache/uniprot_encoded_in_2026-12-03/yeast_encoded_in_mitochondrion.tsv"
+    md5: 1adbe6df5d3fd87a2cd7ce2186780aa3
+    why: "UniProt 'Encoded in' = Mitochondrion: proteins of the mitochondrial genome (copies rule: unmeasured, Pedro 2026-12-03 v6)"
+    kind: annotation
+    url: "https://rest.uniprot.org/uniprotkb/stream?query=(organism_id:<taxon>) AND (encoded_in:mitochondrion)"
+    version: "UniProt (fetched 2026-12-03)"
+  next_uniprot_features_yeast:
+    path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_yeast_features.tsv.gz"
+    md5: 74697a7ec688a7009b2e9b7c2a76a2a4
+    why: "UniProt signal peptides (compartment class check, A8)"
+    kind: annotation
+    url: "https://rest.uniprot.org/uniprotkb/stream (organism 559292, reviewed; fields in hdr_yeast.txt)"
+    version: "UniProt 2026_04 (fetched 2026-12-03)"
+  next_pdb_resolu:
+    path: "{data_root}/data/inputs_cache/pdb_resolu_2026-12-03/resolu.idx"
+    md5: f90d67eb6a7cf43995a44575564b2284
+    why: "wwPDB entry resolutions (best-resolution rule of the PDB assembly selection, B2)"
+    kind: structure
+    url: "https://files.wwpdb.org/pub/pdb/derived_data/index/resolu.idx"
+    version: "wwPDB 2026-11-27 (fetched 2026-12-03)"
+  next_yeast_pdb_extra:
+    path: "{data_root}/data/inputs_cache/yeast_pdb_assemblies_2026-12-03/assemblies"
+    why: "RCSB assembly1 files the unified PDB rule checks for yeast that the X5 cache (yeast_pdb_cache) lacks (md5 per file: ../md5.txt)"
+    kind: structure
+    url: "https://files.rcsb.org/download/<ID>-assembly1.cif.gz"
+    version: "fetched 2026-12-03 (scripts/dev/pdb_assembly_fetch.py)"
+  next_yeast_pdb_homo:
+    path: "{data_root}/data/inputs_cache/yeast_pdb_homo_2026-12-03/assemblies"
+    why: "RCSB assembly1 files the homo-oligomer state rule (pdb_consensus, one rule for both cells since 2026-12-03 rev. 2)
+      checks for yeast: single-protein SIFTS entries, first 8 per protein, missing from the X5 cache (md5 per file: ../md5.txt)"
+    kind: structure
+    url: "https://files.rcsb.org/download/<ID>-assembly1.cif.gz"
+    version: "fetched 2026-12-03 (scripts/dev/pdb_homo_fetch.py)"
+  next_uniprot_features_yeast_v2:
+    path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_yeast_features_v2.tsv.gz"
+    md5: ad16761e6f2a6334a5e7eb8953871b09
+    why: "UniProt features for the core structure hook (part B nx_uniprot_yeast_features)"
+    kind: annotation
+  next_af_pdb_interface:
+    path: "{data_root}/data/derived/next_build_2026-12-03/structures/af_pdb_interface.tsv"
+    md5: 717133aa94d08cb56bfbb3cf060c0b3c
+    why: "AF vs PDB interface agreement (part B; agree = interface-residue Jaccard >= 0.3; no_contacting_pdb_pair)"
+    kind: structure
+  next_sifts:
+    path: "{data_root}/data/structures/pdb/sifts/pdb_chain_uniprot.tsv.gz"
+    md5: e57ffdf1c227c8d4d194c7e78d5167b0
+    why: "SIFTS chain -> UniProt residue spans (residue-coverage pre-filter of the PDB selection, B2; = Jurkat inv_sifts)"
+    kind: structure
+    url: "https://ftp.ebi.ac.uk/pub/databases/msd/sifts/flatfiles/tsv/pdb_chain_uniprot.tsv.gz"
+    version: "SIFTS 2026-11-01"
+inventory:
+  copies:
+    adjustments: []                    # Pedro 2026-12-03: the ribosome density is a check only (anchor_check
+                                       # cryoet_density_target 262,722), no longer a copy adjustment
+  adapters:
+    assembly: assembly_unified
+  ingredients: assembly.unified
+  params:
+    assembly_unified:
+      preset: unified_v1
+      overrides:
+        secms: {source_id: yeast_final}
+        steps: [machines_geometry, yeast_u_preribosomes, machines, complex_portal, yeast_u_f_actin, homo_oligomers,
+                heterodimers]
+        # one PDB index for both cells (SIFTS + local assembly1 files + wwPDB resolutions); the X5 RCSB cache only answered
+        # the queries X5 made -> the yeast assembly files the rules check are fetched into inputs_cache
+        # (scripts/dev/pdb_assembly_fetch.py: Complex Portal entries; scripts/dev/pdb_homo_fetch.py: homo-oligomer entries)
+        complex_portal: {structure: {builder: core_structures}}
+        homo_oligomers: {builder: core_structures}
+        heterodimers: {builder: core_structures, evidence: {string_id: {column: "Gene Names (ordered locus)", prefix: "4932."}}}
+      structures:                        # core structure hook (part B): membrane orientability, both cells
+        features: next_uniprot_features_yeast_v2
+        afdb_dimer_dirs: [nx_yeast_afdb_homodimers, nx_yeast_afdb_heterodimers]
+        pdb_dir: yeast_pdb_cache
+        pdb_dirs_extra: [next_yeast_pdb_extra, next_yeast_pdb_homo]
+        # no afdb_tar / afdb_tar_index (and no AFDB proteome frozen inputs here): no TM grafting (v8, Pedro 2026-12-04:
+        # PDB entries need >= 50% of their TM residues resolved; a species whose structure cannot be oriented falls to
+        # the next candidate in the assembly)
+        sifts: next_sifts
+        out: build:inventory/assembly/structures
+      afdb_model_inputs: [nx_yeast_afdb_homodimers, nx_yeast_afdb_heterodimers]   # md5 manifests (as the library)
+      workers: 8                         # structure choice / homo-oligomer entries in parallel (as Jurkat)
+      engine:                            # = assembly_steps.engine of config/cells/yeast.yaml (the build's engine/ layout)
+        root: "build:engine/root"
+        work: "build:engine/work"
+        lib: "build:engine/lib"
+        pdb: "build:engine/pdb"
+        code: "{repo}/plugins/yeast/engine"
+        inputs: "{yeast_root}/inputs"
+        seed: 0
+        nproc: 8
+      inputs:
+        protein_table: build:inventory/yeast/protein_table.parquet
+        copies_table: build:inventory/copies/copies.tsv
+        complex_portal: yeast_pipeline_data/complexportal_559292.tsv
+        proteome_fasta: yeast_pipeline_data/uniprot/UP000002311.fasta
+        pdb_assemblies: yeast_pdb_cache
+        pdb_assemblies_extra: [next_yeast_pdb_extra, next_yeast_pdb_homo]
+        pdb_resolution: next_pdb_resolu
+        afdb_heterodimers: yeast_afdb_dimers/heterodimers/candidates.csv
+        afdb_homodimers: yeast_afdb_dimers/homodimers/candidates.csv
+        uniprot_features: next_uniprot_features_yeast
+        sifts: next_sifts
+        uniprot_full: inv_yeast_uniprot
+        string_links: "{yeast_root}/yeast_cell_dev_bundle/pipeline/data/string/4932.protein.links.v12.0.txt.gz"
+        af_pdb_interface: next_af_pdb_interface          # B2 guard (part B)
+        encoded_in: next_uniprot_encoded_in_yeast      # genome of origin (mitochondrion -> unmeasured)
+      data:
+        machines: plugins/yeast/data/assembly/unified/machines.tsv            # PDB list (rev. 2026-12-03)
+        paralog_families: plugins/yeast/data/assembly/unified/paralog_families.tsv
+        preribosomes: plugins/yeast/data/assembly/unified/preribosomes.tsv
+        histone_classes: plugins/yeast/data/assembly/histone_classes.tsv
+        homo_oligomer_exclude_regex: '^(ACT1|TUB[1-4]|CDC3|CDC10|CDC11|CDC12|SHS1)$'   # filament proteins (as Jurkat)

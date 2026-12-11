@@ -45,7 +45,7 @@ MRNA_MEAN_NT = 1500
 # compartment held. Trees of PACK_PER residues per sphere are made from the beads for packing only (pack_trees).
 # Six matrix-rich test tiles of build R: 87.9% of the matrix request placed with the library trees, 93.1% with 15
 # residues per sphere (2.6 times the CPU), 94.9% with 8 (7 times); species under 80% placed: 13, 3, 9.
-PACK_PER = 15           # residues (or nucleotides) per sphere; 0: the library's trees
+PACK_PER = int(os.environ.get("YC_PACK_PER", "15"))   # residues (or nucleotides) per sphere; 0: the library's trees (env: next build)
 
 
 def pack_trees(lib_ids, per, nproc=NPROC):
@@ -463,7 +463,7 @@ def prepass(cell, lp, n_nuc, seed=5, log=print, before_chromatin=None):
     if FIBER:
         sp = None if dy is None else np.concatenate([np.r_[NRL_BP, np.abs(np.diff(p))] for p in dy])
         delta, lk = fiber_steps(sl, sp)
-        pos, qu, chain, brk = p3.fiber_walks(seed, glo, ghi, *a, lp["STC"][s0:s1], lp["STR"][s0:s1], lp["BR"][li_nuc], mask,
+        pos, qu, chain, brk, _bb = p3.fiber_walks(seed, glo, ghi, *a, lp["STC"][s0:s1], lp["STR"][s0:s1], lp["BR"][li_nuc], mask,
                                              OC, OR, sl, ss, st, r_start, delta, FIBER_LP, FIBER_R,
                                              lk, int(nsph * 1.1) + 1000, int(nsph * 10) + 10000)
     else:
@@ -588,7 +588,8 @@ def _tile_exclusion(glo, ghi):
 
 
 PRE_GROUPS = [("npc", "li_npc"), ("nuc", "li_nuc"), ("poly", "li_ribo"), ("act", "li_actin"), ("tpm", "li_tpm"), ("mt", None), ("pat", None), ("atp", "li_atp"), ("eis", None), ("cvt", None), ("pol2", "li_pol2"), ("nvj", "li_nvj"), ("rvs", "li_rvs"), ("coat", None), ("mcc", None), ("kt", None), ("mcm", "li_mcm"), ("orc", "li_orc"), ("tf", None), ("rnp", None), ("kto", None), ("spb", None), ("lm", None), ("kap", None),
-              ("rpol", "li_rpol"), ("r90", "li_r90"), ("rnuc", "li_nuc")]       # rDNA: Pol I, 90S on transcripts, nucleosomes
+              ("rpol", "li_rpol"), ("r90", "li_r90"), ("rnuc", "li_nuc"),       # rDNA: Pol I, 90S on transcripts, nucleosomes
+              ("hho", "li_hho")]          # PORT PATCH 11: linker histone on bound nucleosomes (yeast.linker_histone)
 
 
 def pre_instances(pre):

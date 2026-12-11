@@ -29,7 +29,8 @@ import os
 
 import numpy as np
 
-KEYS = ("method", "totals", "lib_order", "shape_volumes", "thinning", "organisation")
+KEYS = ("method", "totals", "lib_order", "shape_volumes", "thinning", "organisation", "round_species")   # round_species: multinomial only
+                                                     # (legacy_x5 totals are floats, rounded once per (type, region))
 
 
 def _path(bdir, v):
@@ -299,7 +300,22 @@ def legacy_x5(cfg, bdir, p, reg, M, lo0, sw=None, factors=None, log=print):
                    cap=fcap, report=rep, cap_seed=seeds.seed_int(cfg, "pack.counts.field_cap") if fcap else None)
     if rep.get("field_cap"):
         log(f"organisation field cap (mass per tile <= the unmodulated split): {rep['field_cap']}")
-    info = dict(libs=lib_ids, rnames=list(rnames), requests=dict(rq), thinning=factors, counts_seed=seed,
+    mass = {}
+    if sw is not None and sw.squeeze.get("guard", "none") != "none":
+        # the squeeze mass guard (unified_v1) needs a mass per type (v9 legacy_x5 libs.json had none: counts only):
+        # pack-table mass_da of the type's ingredient (types the requests do not name, pre-placed templates: 0)
+        # (engine-made types without a pack-table row, e.g. yeast tRNAs, RAC-80S: the library entry's mass_kda)
+        pt = pd.read_csv(p.pack_table(), sep="\t", usecols=["ing_id", "mass_da"])
+        md = dict(zip(pt.ing_id.astype(str), pt.mass_da.astype(np.float64)))
+        ing_of = exp.groupby("lib_id").ing_id.first().astype(str).to_dict()
+        from wholecell.library import access
+        lk = access.entry_masses(bdir)                    # {species: mass_kda} of a packed library ({} otherwise)
+        mass = dict(mass_da=[float(md.get(ing_of.get(l, l)) or 1e3 * lk.get(l, 0.0)) for l in lib_ids])
+        req = set(d.lib.unique())
+        n0 = sum(1 for i, m in enumerate(mass["mass_da"]) if m == 0 and i in req)
+        if n0:
+            raise ValueError(f"pack.requests legacy_x5: {n0} requested types without a pack-table mass_da (squeeze mass guard)")
+    info = dict(libs=lib_ids, rnames=list(rnames), requests=dict(rq), thinning=factors, counts_seed=seed, **mass,
                 organisation_seed=seeds.seed_int(cfg, "pack.organisation.field") if og else None,
                 organisation_loadings=og.get("loadings") if og else None, shell_cap=cap,
                 **({"field_cap": rep["field_cap"]} if rep.get("field_cap") else {}))

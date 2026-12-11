@@ -745,7 +745,9 @@ def fiber_walks(seed, glo, ghi, G, pores, pidx, PT, PQ, PC, stc, str_, br, mask,
     placed at random within `r_fiber` of the backbone point, each within `link_max` (centre to centre) of the
     previous one. The backbone drifts towards seg_target as the remaining contour runs short (as in arm_walks); when
     nucleosomes repeatedly fail to fit, the backbone turns; when that fails too, the chain restarts nearby (a break).
-    Returns positions, quaternions, segment id, break flag."""
+    Returns positions, quaternions, segment id, break flag and the backbone point of every placed nucleosome (next build
+    2026-12-06: the guide of the DNA-constrained placement, wholecell.chromatin.dnachain; the positions / quaternions of
+    this walk are then replaced)."""
     np.random.seed(seed)
     dims, head, nxt, sid, cen, rad, cnt = grid_new(glo, ghi, H_GRID, cap_s, cap_e)
     g_insert(glo, H_GRID, dims, head, nxt, sid, cen, rad, cnt, OC, OR)
@@ -753,7 +755,7 @@ def fiber_walks(seed, glo, ghi, G, pores, pidx, PT, PQ, PC, stc, str_, br, mask,
     for c in range(seg_len.shape[0]):
         ntot += seg_len[c]
     pos = np.empty((ntot, 3), np.float32); qu = np.empty((ntot, 4), np.float32)
-    chain = np.empty(ntot, np.int32); brk = np.zeros(ntot, np.int8)
+    chain = np.empty(ntot, np.int32); brk = np.zeros(ntot, np.int8); bb = np.empty((ntot, 3), np.float32)
     out = np.zeros(c3.NMEM); M = np.empty((3, 3)); q = np.empty(4); t = np.empty(3)
     P = np.empty((stc.shape[0], 3))
     n = 0
@@ -836,9 +838,10 @@ def fiber_walks(seed, glo, ghi, G, pores, pidx, PT, PQ, PC, stc, str_, br, mask,
                 pos[n, k] = t[k]
             for k in range(4):
                 qu[n, k] = q[k]
+            bb[n, 0] = bx; bb[n, 1] = by; bb[n, 2] = bz          # PORT PATCH 10: backbone guide per nucleosome
             chain[n] = c
             n += 1; placed += 1
-    return pos[:n], qu[:n], chain[:n], brk[:n]
+    return pos[:n], qu[:n], chain[:n], brk[:n], bb[:n]     # PORT PATCH 10 (was 4 outputs)
 
 
 class LocalGrid:

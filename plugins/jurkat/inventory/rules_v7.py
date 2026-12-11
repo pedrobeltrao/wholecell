@@ -257,7 +257,9 @@ def apply_v7(ctx, src):
 
     # N8 nucleosome copies = placed genome-mapped chromatin
     cj8 = resolve_input(ctx, p["chromatin_json"])
-    if os.path.exists(cj8):
+    if p.get("copies_in_assembly"):                     # unified assembly (next build): the nucleosome machine already has
+        say("N8: copies_in_assembly - nucleosome count set in assembly (hook jurkat_nucleosome_count); skipped here")
+    elif os.path.exists(cj8):
         n8 = int(json.load(open(cj8))["n_nucleosomes"]); k = I.index[I.ing_id == "NUCLEOSOME"]
         if len(k) and n8 > 0:
             i = k[0]; old = int(I.at[i, "copies"])

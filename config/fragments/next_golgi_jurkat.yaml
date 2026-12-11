@@ -1,0 +1,52 @@
+# new in wholecell (next build, 2026-12-07): Jurkat Golgi = a placed EM Golgi (geometry em_cell1_v9g), approved by
+# P. Beltrao ("a new golgi in place before running the full build ... if this does not affect the rest of the
+# pipeline"; 2026-12-07 evening: trimming other organelles to give the Golgi space is preferred where biologically
+# sensible). Fragment of jurkat_next.yaml (merged key by key; the one list below, pack.area_factors, is the jurkat.yaml
+# list with the GOLGI entry changed).
+#   geometry   em_cell1_v9g = em_cell1_v8r + a Golgi SOURCE (golgi_source_v1: placed cisternal-midsurface field + stack
+#              envelope field + provenance; today the main golgi_seg ribbon of jrc_jurkat-1 cell 10, rigid transform to
+#              cell 1's centrosome: data/derived/golgi_source/jurkat_cell1_donor10_2026-12-07, prototype
+#              data/derived/golgi_transplant_2026-12-07/REPORT.md) put in by toolkits/em/jgolgi_place.py: the Golgi
+#              yields to nucleus / NE, mitochondria and the PM cortex; endosome objects mostly inside the stack
+#              envelope are removed whole (else the Golgi yields); the ER yields to the envelope + 20 nm (cut-off ER
+#              pieces < 0.002 um3 dropped). New field golgi_env (slot 7: label golgi_intercisternal, rule table row
+#              `field:golgi_env < 0`); no procedural cisternae (section golgi_cis, CIS_CLR, repeating layers: not
+#              used). Fields golgi / golgi_env replaced / added, er / endo edited inside the Golgi edit box only; every
+#              other package file byte-identical to em_cell1_v8r. A future Golgi (e.g. segmented from cell 1's own
+#              EM) enters as another golgi_source_v1 through the same step.
+#   preplaced  the serial pass rebuilds MTs, NPCs, polysomes, mRNA against the new labels by itself; frozen v7 cortical
+#              F-actin / centrioles (pre_cytoskeleton_v7) with the centre inside or < 4 nm from the stack envelope are
+#              dropped (frozen_field_drops on field golgi_env; the copies return to the pack). The nuclear frozen
+#              modules (chromatin v9, nascent RNA, linker DNA; depends_on_geometry em_cell1_v8r) are unchanged: every
+#              label inside the nuclear envelope is identical, so they are carried (geometry.carried_frozen_modules).
+#   pack       Golgi area factor: a fixed number (the measured GOLGI_STACK_F entry needed the golgi_cis section; without
+#              it the conditional entry would silently become a flat 4.5).
+geometry:
+  package: "{geom_root}/jurkat/em_cell1_v9g"
+  manifest_sha256: "8bb983468a00efa2f14f40044e6ff5983c3f6f6b091bfcff8db6cd4599d2174b"
+  carried_frozen_modules:          # wholecell/preplaced/stage.py check_depends_on_geometry (suite C16)
+    jurkat/em_cell1_v8r:
+      modules: [chromatin, mrna_nascent, linker_dna]
+      reason: "em_cell1_v9g changes only the Golgi (fields golgi, golgi_env) and the ER / endosome fields inside the Golgi edit box (cytoplasm, Golgi kept 10 nm clear of the NE); every label inside the nuclear envelope is identical to em_cell1_v8r"
+preplaced:
+  serial:
+    context_params:
+      frozen_field_drops:          # wholecell/preplaced/context.py _frozen_field_drops
+        - npz: pre_cytoskeleton_v7
+          field: golgi_env
+          below_nm: 4.0            # as jgolgi_ribbon.py / golgi_transplant s9_frozen_rows.py
+          why: "frozen v7 cytoskeleton instance with its centre inside or < 4 nm from the Golgi stack envelope (the v7 layer predates the em_cell1_v9g Golgi)"
+pack:
+  area_factors:                    # inventory membrane area / modelled area
+    - {membrane: MITO_IM, factor: 3.0, measured: {when_flag: G_CRISTAE, mode: ref_membrane, ref: MITO_OM}}
+    # GOLGI (em_cell1_v9g): fixed factor = A_expected / A_model = 235.9 / 174.6 = 1.35 (no `measured`), where
+    #   A_expected = median donor S/V x V_golgi_seg = 54.9 um^-1 x 4.297 um3 = 235.9 um2 = the 4 nm membrane area of a
+    #     real Golgi of the placed Golgi's golgi_seg volume, i.e. the whole Golgi of the cell, whose proteins the
+    #     inventory counts (S/V = outer membrane area at 4 nm / golgi_seg volume, median of donor cells 3 4 5 7 9 10 11
+    #     of jrc_jurkat-1, donor_stats.tsv SV_env_per_um_s0corr; V = the transplanted ribbon before any trimming);
+    #     = package summary golgi.expected_area_um2;
+    #   A_model = 174.6 um2 = the modelled midsurface area (marching cubes at 8 nm) = package summary golgi.area_um2,
+    #     lower than A_expected by the trimming (lumen -12 %) and the 8 nm sampling (~11 %).
+    #   A new Golgi source: recompute from its package summary (expected_area_um2 / area_um2).
+    # em_cell1_v8r (procedural cisternae): 4.5 x 65.4 um2 (EM blob) = 294 um2 of Golgi membrane in the inventory.
+    - {membrane: GOLGI, factor: 1.35}

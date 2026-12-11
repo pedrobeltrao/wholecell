@@ -114,8 +114,11 @@ def run(cfg, bdir, step=None, **kw):
     if mode == "build":
         from . import build
         return build.run(cfg, bdir, step=step, **kw)
+    if mode == "unified":                                # next build (preset unified_v1): wholecell/library/unified_stage.py
+        from . import unified_stage
+        return unified_stage.run(cfg, bdir, step=step, **kw)
     if mode != "frozen":
-        raise ValueError(f"library.mode '{mode}': expected 'frozen' or 'build'")
+        raise ValueError(f"library.mode '{mode}': expected 'frozen', 'build' or 'unified'")
     out_dir = os.path.join(bdir, "library")
     out = os.path.join(out_dir, "library_manifest.tsv")
     if step == "pack_shapes":                            # packing shapes of a frozen library (pack.shapes, A7 P8)

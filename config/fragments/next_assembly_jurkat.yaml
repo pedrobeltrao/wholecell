@@ -1,0 +1,103 @@
+# Next build (2026-12-03), plan part A: the Jurkat assembly on the unified preset (wholecell/inventory/assembly/unified.py).
+# Config FRAGMENT, not used by any build yet. To try it:
+#     wholecell.config.load("jurkat", overrides=yaml.safe_load(open("config/fragments/next_assembly_jurkat.yaml")))
+# Standalone check on the v10 inputs: scripts/dev/next_assembly_run.py jurkat <out>.
+# Merge notes (with part B / C): the localisation rule sets jurkat.v4 / v7 must run with copies_in_assembly: true (their copy
+# edits v4.b/d/e/g/h and v7.N8 are assembly rules now); pack requests must not round species copies (float table).
+frozen_inputs:
+  nx_afdb_complex_models_2026_12_03:   # = next/wiring config/fragments/next_structures_jurkat.yaml (same name, manifest, md5)
+    path: "{data_root}/data/inputs_cache/afdb_complex_models_2026-12-03/models"
+    manifest: "{repo}/plugins/jurkat/data/library/afdb_complex_models_2026-12-03_manifest.tsv.gz"
+    md5: b040e0dc4a3238453fa2a11ed28c93d3
+    origin: "AFDB complex models fetched 2026-12-03: 921 from the AFDB website (fetch.py) + 102 homodimers the website does not
+      serve, from the EBI NVIDIA bulk shards (fetch_shards.py: 76 ok_shard + 26 cached); 1,023 files, md5 = the folder's manifest.tsv"
+    why: "AFDB homo/heterodimer models the unified assembly selects beyond lib_afdb_complex_models (no new predictions)"
+    kind: structures
+  next_uniprot_encoded_in_human:
+    path: "{data_root}/data/inputs_cache/uniprot_encoded_in_2026-12-03/human_encoded_in_mitochondrion.tsv"
+    md5: 140deaf89c3f31fe7e1d438d97dd922e
+    why: "UniProt 'Encoded in' = Mitochondrion: proteins of the mitochondrial genome (copies rule: unmeasured, Pedro 2026-12-03 v6)"
+    kind: annotation
+    url: "https://rest.uniprot.org/uniprotkb/stream?query=(organism_id:<taxon>) AND (encoded_in:mitochondrion)"
+    version: "UniProt (fetched 2026-12-03)"
+  next_pdb_resolu:
+    path: "{data_root}/data/inputs_cache/pdb_resolu_2026-12-03/resolu.idx"
+    md5: f90d67eb6a7cf43995a44575564b2284
+    why: "wwPDB entry resolutions (best-resolution rule of the PDB assembly selection, B2)"
+    kind: structure
+    url: "https://files.wwpdb.org/pub/pdb/derived_data/index/resolu.idx"
+    version: "wwPDB 2026-11-27 (fetched 2026-12-03)"
+  next_uniprot_features_human:
+    path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_human_features.tsv.gz"
+    md5: 71505419a83cf5c87e801babba5c31fd
+    why: "UniProt signal peptides (compartment class check, A8)"
+    kind: annotation
+    url: "https://rest.uniprot.org/uniprotkb/stream (organism 9606, reviewed; fields in hdr_human.txt)"
+    version: "UniProt 2026_04 (fetched 2026-12-03)"
+  next_uniprot_features_human_v2:
+    path: "{data_root}/data/inputs_cache/uniprot_features_2026-12-03/uniprot_human_features_v2.tsv.gz"
+    md5: fa4ef9dfbed6803721ae298532aa5a5d
+    why: "UniProt features for the core structure hook (part B nx_uniprot_human_features)"
+    kind: annotation
+  next_af_pdb_interface:
+    path: "{data_root}/data/derived/next_build_2026-12-03/structures/af_pdb_interface.tsv"
+    md5: 717133aa94d08cb56bfbb3cf060c0b3c
+    why: "AF vs PDB interface agreement (part B; agree = interface-residue Jaccard >= 0.3; no_contacting_pdb_pair)"
+    kind: structure
+inventory:
+  copies:                              # next build only (2026-12-03 rev. v6; v10 keeps the old mapping): reviewed entries
+    annotation: {alt_accessions: true} # sharing a gene name -> the one the proteome measured (RPL36 Q9Y3U8, not alt-ORF C0HME6)
+  adapters:
+    assembly: assembly_unified
+  ingredients: assembly.unified
+  params:
+    jurkat.rna_e61: {split_primary_names: true}   # next build only: 'H2AC4; H2AC8' names are protein coding (H2AC4 was missing)
+    assembly_unified:
+      preset: unified_v1
+      overrides:
+        secms: {source_id: jurkat_final}
+        complex_portal: {ing_id: cpx, structure: {builder: core_structures}}
+        homo_oligomers: {builder: core_structures}
+        heterodimers: {builder: core_structures}
+        compartment_check:
+          keep: [SKP1-FBXL12, ASB9-ELOC, WSB1-ELOC, RTKN-RHOC, RTKN-CDC42, UQCC1-UQCC2, BCL2L2-BMF, BCL2A1-BCL2L11,
+                 BCL2A1-PMAIP1, PRELID3B-TRIAP1, CIBAR1-CBY1]    # = rules_v4.yaml keep_het (curated, v4.h)
+      structures:                        # core structure hook (part B, wholecell/library/hook.py): membrane orientability
+        features: next_uniprot_features_human_v2
+        afdb_dimer_dirs: [lib_afdb_complex_models, nx_afdb_complex_models_2026_12_03]
+        # no afdb_tar / afdb_tar_index (and no AFDB proteome frozen inputs here): no TM grafting (v8, Pedro 2026-12-04:
+        # PDB entries need >= 50% of their TM residues resolved; a species whose structure cannot be oriented falls to
+        # the next candidate in the assembly)
+        pdb_dir: inv_pdb_assemblies
+        sifts: inv_sifts
+        out: build:inventory/assembly/structures
+      workers: 8
+      afdb_model_inputs: [lib_afdb_complex_models, nx_afdb_complex_models_2026_12_03]   # md5 manifests (as the library)
+      inputs:
+        protein_table: build:inventory/v0/inventory_v0.tsv
+        copies_table: build:inventory/copies/copies.tsv
+        complex_portal: inv_complex_portal
+        sifts: inv_sifts
+        pdb_assemblies: inv_pdb_assemblies
+        pdb_resolution: next_pdb_resolu
+        uniprot_features: next_uniprot_features_human
+        uniprot_reviewed: inv_uniprot_reviewed
+        uniprot_full: inv_uniprot_full
+        string_links: inv_string_links
+        afdb_heterodimers: inv_afdb_heterodimer_table
+        afdb_homodimers: inv_afdb_homodimer_table
+        af_pdb_interface: next_af_pdb_interface          # B2 guard (part B)
+        encoded_in: next_uniprot_encoded_in_human      # genome of origin (mitochondrion -> unmeasured)
+      data:
+        machines: plugins/jurkat/data/assembly/unified/machines.tsv            # PDB list (rev. 2026-12-03)
+        paralog_families: plugins/jurkat/data/assembly/unified/paralog_families.tsv
+        histone_classes: plugins/jurkat/data/assembly/unified/histone_classes.tsv
+        nucleosome_count_json: inv_chromatin_v8_json
+        homo_oligomer_exclude_regex: '^(ACTB|ACTG1|ACTA[12]|ACTC1|TUB[AB]\w*|SPT[AB]\w*|LMN[AB]\w*|VIM|KRT\d+\w*|SEPTIN\d+|NEFL|DES)$'
+        apex_check_exclude:
+          - uniprot: P10809
+            gene: HSPD1
+            share_source_id: fossati2021_jurkat
+            reason: "HSP60 heptamer dissociates on the column in the lab 2026 runs; Fossati 2021 apex 480 kDa = heptamer (as config/cells/jurkat.yaml)"
+    jurkat.v4: {copies_in_assembly: true}
+    jurkat.v7: {copies_in_assembly: true}

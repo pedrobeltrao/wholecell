@@ -1,0 +1,8 @@
+# unified_v1 (rev. 2026-12-03): genes encoding the same protein are ONE machine subunit (a structure chain of any member
+# stands for the family; the family's copies are consumed from its members by their free pool). Human histone cluster genes
+# (= the former curated nucleosome families, histone_families.tsv regexes).
+family	regex	family_sub	reason
+H2A	^(H2AC\d+|H2AZ[12]|H2AX|H2AJ|MACROH2A[12])$		canonical H2A + H2A.Z, H2A.X, H2A.J, macroH2A (pooled)
+H2B	^H2BC\d+$		canonical H2B cluster genes (pooled)
+H3	^(H3C\d+|H3-3[AB]|H3-5)$		canonical H3 + H3.3 + H3.5 (pooled)
+H4	^H4C\d+$		canonical H4 cluster genes (pooled)

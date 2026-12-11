@@ -1,0 +1,15 @@
+{
+ "method": "v9 yeast caches (channel_path: 7ZW0 mRNA superposed on 4V88; disome_pose: 6I7O, push removed) moved from the v9 library frame (4V88 beads - their mean) to the 4V88 frame",
+ "v9_frame_max_dev_nm": 4.7668254232746676e-07,
+ "v9_push_nm": 4.75,
+ "inputs": {
+  "v9_lib": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9/engine/lib",
+  "cif": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/builds/yeast_test2/engine/pdb/4V88-assembly1.cif.gz",
+  "library": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/next_build_2026-12-03/wiring_test/library_v5/yeast/library/packed/library"
+ },
+ "file": "ribosome_80S_reference.npz",
+ "ref_structure": "4V88",
+ "ref_residues": 11175,
+ "channel_points": 29,
+ "note": "channel (5'->3') and unpushed disome pose (trailing ribosome in the leading one's frame; [w,x,y,z] quaternion, translation nm) in the coordinates of the reference structure (nm); ref_* = C-alpha positions of its ribosomal proteins by (UniProt accession, residue number). Mapped into the library entry frame in the build (wholecell/preplaced/libframe.py ribosome_geometry)."
+}

@@ -1,0 +1,13 @@
+{
+ "file": "ribosome_80S_RAC_reference.npz",
+ "added_beads": 963,
+ "ref_residues": 11175,
+ "ref_structure": "4V88",
+ "note": "RAC (Zuo1 + Ssz1 of the C. thermophilum 80S-RAC 7Z3N, rRNA-superposed on 4V88; vendored rac.build @ e3b7448, 963 beads, those within 0.5 nm of the v9 ribosome beads dropped there) in the 4V88 frame; ref_* = the 4V88 C-alphas of ribosome_80S_reference.npz",
+ "inputs": {
+  "v9_template": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9/engine/lib/ribosome_80S_RAC.npz",
+  "v9_base": "/cluster/work/beltrao/pbeltrao/agentic_ai/workspaces/virtualcell/data/derived/wholecell_builds/yeast/20261123-329246b-s0-v9/engine/lib/ribosome_80S.npz",
+  "cif_base": "/cluster/project/beltrao/gmagnus/yeast_cell_model/yeast_cell_viewer/yeast_cell_dev_bundle/work/pdb/4V88-assembly1.cif.gz",
+  "ribo_reference": "plugins/yeast/preplaced/data/ribosome_80S_reference.npz"
+ }
+}

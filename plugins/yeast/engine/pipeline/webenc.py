@@ -30,7 +30,7 @@ import cell3d as c3
 import tiles3d as t3
 
 from config import LIB, RAW, GDIR, WEB_OUT as OUT, W3D, DATA, AFDB_TAR, NPROC
-TILE = 200.0
+TILE = float(__import__("os").environ.get("YC_TILE_NM", "200"))   # next build: YC_TILE_NM (wholecell plugins/yeast/bridge.py ENGINE_ENV)
 Q_ORG = 80.0
 Q_RANGE = 360.0
 Q_STEP = Q_RANGE / 65535.0

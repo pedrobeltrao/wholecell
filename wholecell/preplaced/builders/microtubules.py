@@ -56,8 +56,16 @@ RING_GENES = {"TUB4": 13, "SPC97": 7, "SPC98": 6}
 R_CYTO, R_NUCP = 0, 1          # yeast tiles3d region codes of mt_reg
 
 
-def _lattice_json(ctx, lib_id):
-    return json.load(open(ctx.lib_path(lib_id)[:-4] + "_lattice.json"))
+def _lattice_json(ctx, lib_id, path=None):
+    """lattice parameters: params `lattice` (a config data file: repo:, frozen:<name>/<file>, build:), else the
+    library-side <lib_id>_lattice.json next to a per-file entry (yeast engine library; v10 and older)"""
+    if path:
+        from wholecell.preplaced.context import data_path
+        return json.load(open(data_path(ctx.cfg, ctx.bdir, path)))
+    r = ctx.lib_path(lib_id)
+    if not isinstance(r, str) or not r.endswith(".npz"):
+        raise FileNotFoundError(f"microtubules: {lib_id} is not a per-file library entry ({r}); give params.lattice")
+    return json.load(open(r[:-4] + "_lattice.json"))
 
 
 def _rz(a):
@@ -84,7 +92,7 @@ def place_procedural(ctx, n_dimers, obstacles=None, seed=0, params=None, log=pri
     K, cell, lp = ctx.K, ctx.cell, ctx.lp
     p3, c3 = K.p3, K.c3
     lib_mt, lib_rn, lib_rc = P_.get("lib_mt", LIB_MT), P_.get("lib_ring_nuc", LIB_RING_NUC), P_.get("lib_ring_cyto", LIB_RING_CYTO)
-    prm = _lattice_json(ctx, lib_mt)
+    prm = _lattice_json(ctx, lib_mt, P_.get("lattice"))
     li = {k: int(np.where(lp["ids"] == k)[0][0]) for k in (lib_mt, lib_rn, lib_rc)}
     phi, dz, D, r0 = np.radians(prm["phi_deg"]), prm["dz"], prm["dimer"], prm["r0"]
     ring_c = np.array(prm["ring_c"])
@@ -316,7 +324,7 @@ def place_traced(ctx, params, log=print):
     K, cell = ctx.K, ctx.cell
     p3 = K.p3
     lib_mt = params.get("lib", "MT_TUBA1B-TUBB4B")
-    prm = _lattice_json(ctx, lib_mt)
+    prm = _lattice_json(ctx, lib_mt, params.get("lattice"))
     layer = ctx.geom.layer(params.get("layer", "mt_traces"))
     z = np.load(layer, allow_pickle=True)
     pts, off = z["points_model_nm"].astype(np.float64), z["offsets"]

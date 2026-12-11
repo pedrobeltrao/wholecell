@@ -3,10 +3,17 @@
 # the NPCs come from pre (core.npc_pores), the extra obstacles / start points from obs["nucleus"] /
 # state["chrom_starts"] (the spindle builders) as the callback returned them. rabl_segments, fiber_steps, the fibre
 # walks and the nucleosome map are the vendored functions (unchanged); stream number is a param.
+# Changed (next build, 2026-12-06): the nucleosomes are placed by the DNA-constrained grower (dna_chromatin.place_arms,
+# wholecell.chromatin.dnachain) along the fibre-walk backbone (pack3d.fiber_walks PORT PATCH 10), replacing the walk's
+# random positions and quaternions; adds pre nucdna_pts / nucdna_off (linker DNA), nuc_link_level, nuc_bp_placed.
+# Changed (next build, 2026-12-07): params.relax (optional) = the relaxation of all arms in one batched call
+# (dna_chromatin.place_arms; e.g. {impl: wholecell.chromatin.relax_gpu, python: "{yeast_python}"}); absent = as before.
 """Rabl chromatin (serial pre-placed builder `yeast.rabl_chromatin`).
 
 Chromosome arms as nucleosome fibres from the kinetochores (centromeres at the SPB) to telomere foci at the nuclear
 envelope, XII-R through the nucleolus; one nucleosome per measured dyad (nucleosome map), walk order = genome order.
+The fibre walk gives the backbone; the nucleosomes and their linker DNA are then grown along it with the shared
+DNA-constrained grower (preplaced/dna_chromatin.py); the walk's own random positions / quaternions are not kept.
 Stream `seed` (5: the same stream number as the NPC spins, as in wc3d.prepass): rabl layout rng seed+100, fibre walks
 seed. Adds pre: li_nuc, nuc_pos, nuc_q, nuc_chain, nuc_brk, chain_target, seg_start, seg_target, seg_chrom, seg_kind,
 nuc_bp.
@@ -56,9 +63,9 @@ def build(ctx, params):
     if wc3d.FIBER:
         sp = None if dy is None else np.concatenate([np.r_[wc3d.NRL_BP, np.abs(np.diff(p))] for p in dy])
         delta, lk = wc3d.fiber_steps(sl, sp)
-        pos, qu, chain, brk = p3.fiber_walks(seed, glo, ghi, *a, lp["STC"][s0:s1], lp["STR"][s0:s1], lp["BR"][li_nuc], mask,
-                                             OC, OR, sl, ss, st_, r_start, delta, wc3d.FIBER_LP, wc3d.FIBER_R,
-                                             lk, int(nsph * 1.1) + 1000, int(nsph * 10) + 10000)
+        pos, qu, chain, brk, bb = p3.fiber_walks(seed, glo, ghi, *a, lp["STC"][s0:s1], lp["STR"][s0:s1], lp["BR"][li_nuc], mask,
+                                                 OC, OR, sl, ss, st_, r_start, delta, wc3d.FIBER_LP, wc3d.FIBER_R,
+                                                 lk, int(nsph * 1.1) + 1000, int(nsph * 10) + 10000)
     else:
         pos, qu, chain, brk = p3.arm_walks(seed, glo, ghi, *a, lp["STC"][s0:s1], lp["STR"][s0:s1], lp["BR"][li_nuc], mask,
                                            OC, OR, sl, ss, st_, r_start, 12.5, int(nsph * 1.1) + 1000, int(nsph * 10) + 10000)
@@ -66,6 +73,13 @@ def build(ctx, params):
     if dy is not None:          # walks place their nucleosomes in order: the first n of each segment's dyads
         extra["nuc_bp"] = np.concatenate([dy[c][:int((chain == c).sum())] for c in range(len(dy))]).astype(np.int64)
         assert len(extra["nuc_bp"]) == len(pos) and np.all(np.diff(chain) >= 0)
+        if wc3d.FIBER:                                  # DNA-constrained placement along the walk's backbone
+            from . import dna_chromatin
+            dn, st = dna_chromatin.place_arms(ctx, li_nuc, glo, ghi, OC, OR, chain, bb, extra["nuc_bp"], seed, log=log,
+                                               relax=params.get("relax"))
+            pos, qu, brk = dn.pop("nuc_pos"), dn.pop("nuc_q"), dn.pop("nuc_brk")
+            extra.update(dn)
+            ctx.state["dna_chromatin"] = st
     ctx.pre.update(li_nuc=li_nuc, nuc_pos=pos, nuc_q=qu, nuc_chain=chain, nuc_brk=brk, chain_target=sl,
                    seg_start=ss, seg_target=st_, seg_chrom=sc, seg_kind=sk.astype("U8"))
     ctx.pre.update(extra)

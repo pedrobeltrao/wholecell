@@ -1,0 +1,8 @@
+# unified_v1 (rev. 2026-12-03): genes encoding the same (or a near-identical) protein are ONE machine subunit (a structure
+# chain of any member stands for the family; consumed from the members by their free pool). family empty: the gene name
+# without family_sub. origin: curated_machine_subunits.tsv (r-protein families, PMA) + the histone genes.
+family	regex	family_sub	reason
+	^(RP[LS]\d+[AB]|RPP[12][AB])$	[AB]$	r-protein A / B paralogs and P-stalk RPP1A/B, RPP2A/B (RPP1 = RNase P/MRP not matched)
+PMA	^PMA[12]$		Pma1 / Pma2 plasma-membrane H+-ATPase paralogs
+H2A	^HTA[12]$		histone H2A genes
+H2B	^HTB[12]$		histone H2B genes
