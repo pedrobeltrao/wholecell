@@ -1,4 +1,4 @@
-# Release notes: paper-build code v11chr / v10chr (2026-12-11)
+# Release notes: 0.2.0 — code of the paper builds v11chr / v10chr (2026-12-11)
 
 Branch `release/v11chr` = `main` 5523f7d + a merge of development commit **1d378e1**, the code of the two paper builds:
 
@@ -7,7 +7,9 @@ Branch `release/v11chr` = `main` 5523f7d + a merge of development commit **1d378
 | Jurkat | `20261208-1d378e1-s20261115-v11chr` | `config/cells/jurkat_next.yaml` |
 | yeast | `20261206-f606df6-s0-v10chr` | `config/cells/yeast_next.yaml` (commit f606df6 is an ancestor of 1d378e1) |
 
-The earlier paper builds (Jurkat v10, yeast v9; `config/paper_builds.yaml`) are superseded by these two.
+The earlier paper builds (Jurkat v10, yeast v9) are superseded by these two; `config/paper_builds.yaml` pins all of them.
+
+Tests: the reproduction-preset pins of yeast and yeast_x5_core in `tests/test_pack_switches.py` are updated (the pre-placed index gained the linker-DNA beads and the Hho1 layer); `test_round1` compares positions to 1e-9 nm instead of bit for bit (differences of ~1e-12 nm between machines).
 
 ### Main changes since the previous release (`git log 5523f7d..1d378e1`)
 - **One assembly rule set for both cells** (assembly preset `unified_v1`, rule revision v8c). Complexes from Complex

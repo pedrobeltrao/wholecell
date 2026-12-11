@@ -115,7 +115,8 @@ def test_reproducible():
 def test_round1():
     z = np.load(os.path.join(FIX, "round1_closed.npz"))
     a, *_ = grow(150, u0=np.zeros(150, np.int64))
-    assert np.array_equal(a["pos"], z["pos"]) and np.array_equal(a["beads"], z["beads"]) and np.array_equal(a["level"], z["level"])
+    # positions to 1e-9 nm (floating-point summation order differs between machines by ~1e-12); beads and levels exact
+    assert np.allclose(a["pos"], z["pos"], rtol=0, atol=1e-9) and np.array_equal(a["beads"], z["beads"]) and np.array_equal(a["level"], z["level"])
 
 
 def test_connectivity_and_clashes():

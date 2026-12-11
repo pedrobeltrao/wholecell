@@ -2,12 +2,14 @@
 # reads this file. Viewer exports of the builds: https://huggingface.co/datasets/pedrobeltrao/wholecell-viewer-data
 # (one folder per build id); inputs: https://huggingface.co/datasets/pedrobeltrao/wholecell-inputs.
 #
-# Paper builds (2026-11-24/26): paper-jurkat-v10 (commit 37dcd16) and paper-yeast-v9 (commit 329246b), both built
-# from this repository. The earlier pins (paper-jurkat-v8 / paper-yeast-u1, development commit 0a3ba79) are kept under
+# Paper builds (2026-12-10): paper-jurkat-v11chr (commit 1d378e1, config jurkat_next.yaml) and paper-yeast-v10chr
+# (commit f606df6, config yeast_next.yaml), both built from this repository (see docs/release_notes.md). The previous
+# paper builds paper-jurkat-v10 (37dcd16) and paper-yeast-v9 (329246b) are kept under `superseded_builds_2026_11`.
+# The earlier pins (paper-jurkat-v8 / paper-yeast-u1, development commit 0a3ba79) are kept under
 # `superseded_builds` with the provenance chain below, which applies to them.
 #
 # Provenance chain:
-#   development repository (private, full history) commit 0a3ba79  --built-->  the two paper builds below
+#   development repository (private, full history) commit 0a3ba79  --built-->  the two `superseded_builds` below
 #   development main e5dda5c (= 0a3ba79 + docs-only freeze addenda + applications/, which moved to wholecell-paper)
 #   --staged as-->  this release repository (fresh history; see `release` below and docs/release_notes.md)
 # The pipeline code and the two cell configs of this repository resolve to the same configuration as each build's
@@ -22,11 +24,55 @@ source:
   dev_diff_0a3ba79_to_main_outside_applications: "docs only: 398944a (Jurkat freeze addendum), 07e112e (yeast freeze addendum)"
 
 release:
-  version: 0.1.0-staging
+  version: 0.2.0                 # 2026-12-11: code of the paper builds below (docs/release_notes.md); 0.1.0-staging 2026-11-23
+  first_version: 0.1.0-staging
   staged: 2026-11-23
   commit: 885f367319c4c9e8ebffdac23e8fbfa1d3545cf5   # first commit of this repository (content); later commits: docs / references only (git log)
 
 builds:
+  jurkat:
+    tag: paper-jurkat-v11chr
+    build_id: 20261208-1d378e1-s20261115-v11chr
+    path: "<results_root>/jurkat/20261208-1d378e1-s20261115-v11chr"
+    cell_config: config/cells/jurkat_next.yaml
+    commit: 1d378e10ff8c2400c8cf048f5f32ee1d53c7f18b
+    master_seed: 20261115
+    geometry_package: "<geom_root>/jurkat/em_cell1_v9g"
+    geometry_manifest_sha256: 8bb983468a00efa2f14f40044e6ff5983c3f6f6b091bfcff8db6cd4599d2174b
+    export_manifest: export/MANIFEST.sha256
+    export_manifest_sha256: 267a66269aa7f2a2b195b1c1b2d59784bba5daeb2a013687823f00c36544a5ff
+    config_resolved_sha256: 81bd0e46e3d0bf42a32788385c6cc1dd59f841ae621b889c0078529ec1b865e2
+    config_sha256_build: e761b0043a9821fc636499611085e745f70b7c0bf783cfbadf45e76abc5ffd4e
+    criteria: docs/unification_criteria/freeze_v8.md
+    criteria_md5: 9bbd657167cf754afe6e725d3cd95d24
+    verdict: "ACCEPTED (by author decision 2026-12-10, next build with relaxed DNA-constrained chromatin, for the paper-kit reruns); automated NOT ACCEPTED"
+    addendum: "none (release record and basis in the build's FREEZE.json)"
+    supersedes: jurkat/20261125-37dcd16-s20261115-v10
+    replicates: 1
+    freeze_date: "2026-12-10 07:18"
+  yeast:
+    tag: paper-yeast-v10chr
+    build_id: 20261206-f606df6-s0-v10chr
+    path: "<results_root>/yeast/20261206-f606df6-s0-v10chr"
+    cell_config: config/cells/yeast_next.yaml
+    commit: f606df633c9c0b478718d972166b6fb9e9265381
+    master_seed: 0
+    geometry_package: "<geom_root>/yeast/analytic_x5_s0_f5f3a5c723b2_memhalf1"
+    geometry_manifest_sha256: 230b96d91559b6aca5557bae68cfafeed227c24be3aaa76879831acd29dd8f5b
+    export_manifest: export/MANIFEST.sha256
+    export_manifest_sha256: 1fd63c0cd6b2cb2d4c132241568a7c25aa9d268aba926a16649da1a3a34a362a
+    config_resolved_sha256: d6ec6b6e7d5ee60b6b90278475b206471d3ba5e5e2029bc1ebfe7b238b910d80
+    config_sha256_build: 505ce840acd938d94261045c3d7a7d01d8bf25d07c93d54ebe11bbea089ccf79
+    criteria: docs/unification_criteria/freeze_v8.md
+    criteria_md5: 9bbd657167cf754afe6e725d3cd95d24
+    verdict: "ACCEPTED (by author decision 2026-12-10, next build with relaxed DNA-constrained chromatin, for the paper-kit reruns); automated NOT ACCEPTED"
+    addendum: "none (release record and basis in the build's FREEZE.json)"
+    supersedes: yeast/20261123-329246b-s0-v9
+    replicates: 1
+    freeze_date: "2026-12-10 07:18"
+
+# Paper builds of 2026-11-24/26 (code 37dcd16 / 329246b), superseded by the builds above.
+superseded_builds_2026_11:
   jurkat:
     tag: paper-jurkat-v10
     build_id: 20261125-37dcd16-s20261115-v10
